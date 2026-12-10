@@ -1274,7 +1274,7 @@ impl Session {
                 }
             }
             ObjKind::Kit { slot } => {
-                let s = (*slot as usize).min(3);
+                let s = (slot as usize).min(3);
                 if let Some(i) = self.objects.iter().position(|o| o.id == id) {
                     self.objects[i].looted = true;
                 }

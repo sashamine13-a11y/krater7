@@ -1,9 +1,13 @@
-//! Пропсы мира: минералы, обломки, зонды, спутники, постройки, маркеры, эффекты.
-//! Всё построено из примитивов Bevy — ассеты не нужны.
+//! Пропсы мира: минералы (в том числе в скалах), обломки-архетипы, зонды,
+//! спутники, постройки, стартовые наборы, эффекты. Всё из примитивов Bevy,
+//! материалы с процедурными текстурами (mip-цепочка + анизотропия).
 
 use std::collections::HashMap;
 
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
+use bevy::render::render_asset::RenderAssetUsages;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::game::gen::{BuildingKind, MineralType, ObjKind, Terrain, WorldObj};
 use crate::view::Game;
@@ -16,7 +20,141 @@ pub struct MeshLib {
     pub cyl_thin: Handle<Mesh>,
     pub sphere: Handle<Mesh>,
     pub plate: Handle<Mesh>,
-    pub pillar: Handle<Mesh>,
+    pub cone: Handle<Mesh>,
+}
+
+/// RGBA-текстура с полной mip-цепочкой, Repeat и анизотропной фильтрацией.
+/// Используется и для рельефа (см. terrain.rs).
+pub fn make_tex(
+    w: usize,
+    h: usize,
+    f: &dyn Fn(f32, f32) -> [f32; 3],
+) -> Image {
+    // Базовый уровень
+    let mut base = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let c = f(x as f32 / w as f32, y as f32 / h as f32);
+            base.push((c[0].clamp(0.0, 1.0) * 255.0) as u8);
+            base.push((c[1].clamp(0.0, 1.0) * 255.0) as u8);
+            base.push((c[2].clamp(0.0, 1.0) * 255.0) as u8);
+            base.push(255u8);
+        }
+    }
+    // Mip-цепочка: box-фильтр 2×2 вниз до 1×1
+    let mut levels: Vec<Vec<u8>> = vec![base];
+    let mut cw = w;
+    let mut ch = h;
+    while cw > 1 || ch > 1 {
+        let nw = (cw / 2).max(1);
+        let nh = (ch / 2).max(1);
+        let prev = levels.last().unwrap();
+        let mut next = Vec::with_capacity(nw * nh * 4);
+        for y in 0..nh {
+            for x in 0..nw {
+                let (x0, y0) = (x * 2, y * 2);
+                let x1 = (x0 + 1).min(cw - 1);
+                let y1 = (y0 + 1).min(ch - 1);
+                for c in 0..4 {
+                    let a = prev[(y0 * cw + x0) * 4 + c] as u32;
+                    let b = prev[(y0 * cw + x1) * 4 + c] as u32;
+                    let d = prev[(y1 * cw + x0) * 4 + c] as u32;
+                    let e = prev[(y1 * cw + x1) * 4 + c] as u32;
+                    next.push(((a + b + d + e) / 4) as u8);
+                }
+            }
+        }
+        levels.push(next);
+        cw = nw;
+        ch = nh;
+    }
+    let total: usize = levels.iter().map(|l| l.len()).sum();
+    let mut data = Vec::with_capacity(total);
+    for l in &levels {
+        data.extend_from_slice(l);
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: w as u32,
+            height: h as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.texture_descriptor.mip_level_count = levels.len() as u32;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    });
+    image
+}
+
+/// Детерминированный hash-шум для текстур: [0,1).
+pub fn tex_noise(u: f32, v: f32, k: u64) -> f32 {
+    crate::game::rng::hash2((u * 4096.0) as i64, (v * 4096.0) as i64, k)
+}
+
+/// Текстура реголита/камня: серый шум, тёмные вкрапления.
+fn rock_texture() -> Image {
+    make_tex(128, 128, &|u, v| {
+        let n = tex_noise(u, v, 0x50);
+        let m = tex_noise(u * 8.0, v * 8.0, 0x51);
+        let mut l = 0.16 + 0.10 * n + 0.05 * m;
+        if tex_noise(u * 3.0, v * 3.0, 0x77) > 0.93 {
+            l *= 0.55; // тёмные вкрапления породы
+        }
+        [l, l * 1.02, l * 1.06]
+    })
+}
+
+/// Текстура корпусного металла: панели со швами, клёпка, лёгкие потёртости.
+fn hull_texture() -> Image {
+    make_tex(128, 128, &|u, v| {
+        let n = tex_noise(u, v, 0x92);
+        let mut l = 0.72 + 0.10 * n;
+        // швы панелей
+        let su = ((u * 4.0).fract() - 0.5).abs();
+        let sv = ((v * 4.0).fract() - 0.5).abs();
+        if su > 0.47 || sv > 0.47 {
+            l *= 0.72;
+        }
+        // клёпка по углам панелей
+        let fu = (u * 4.0).fract();
+        let fv = (v * 4.0).fract();
+        if (fu - 0.08).abs() < 0.02 && (fv - 0.08).abs() < 0.02 {
+            l *= 0.8;
+        }
+        [l * 0.98, l * 0.99, l]
+    })
+}
+
+/// Текстура ржавого металла: коричневая база, тёмные язвы, потёки.
+fn rust_texture() -> Image {
+    make_tex(128, 128, &|u, v| {
+        let n = tex_noise(u, v, 0xA3);
+        let m = tex_noise(u * 6.0, v * 6.0, 0xB4);
+        let streak = ((u * 9.0 + v * 2.0).sin() * 0.5 + 0.5) * 0.08;
+        let l = 0.30 + 0.14 * n + 0.08 * m + streak;
+        let mut r = l * 1.75;
+        let mut g = l * 1.05;
+        let mut b = l * 0.62;
+        if tex_noise(u * 4.0, v * 4.0, 0xC5) > 0.9 {
+            // тёмные язвы коррозии
+            r *= 0.5;
+            g *= 0.5;
+            b *= 0.55;
+        }
+        [r.min(1.0), g.min(1.0), b.min(1.0)]
+    })
 }
 
 /// Библиотека материалов.
@@ -40,14 +178,10 @@ pub struct MatLib {
     pub synth_body: Handle<StandardMaterial>,
     pub synth_dot: Handle<StandardMaterial>,
     pub antenna: Handle<StandardMaterial>,
+    pub battery_green: Handle<StandardMaterial>,
     pub ghost_ok: Handle<StandardMaterial>,
     pub ghost_bad: Handle<StandardMaterial>,
-    pub marker_capsule: Handle<StandardMaterial>,
-    pub marker_ship: Handle<StandardMaterial>,
-    pub marker_field: Handle<StandardMaterial>,
-    pub marker_nav: Handle<StandardMaterial>,
     pub scar: Handle<StandardMaterial>,
-    pub flash: Handle<StandardMaterial>,
 }
 
 fn mat(base: Color) -> StandardMaterial {
@@ -59,6 +193,9 @@ fn mat(base: Color) -> StandardMaterial {
     }
 }
 
+/// Материал с процедурной текстурой собирается в build_matlib через
+/// images.add — готовые Handle-и; отдельный хелпер не нужен.
+
 pub fn build_meshlib(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     let lib = MeshLib {
         box_: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
@@ -66,17 +203,35 @@ pub fn build_meshlib(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
         cyl_thin: meshes.add(Cylinder::new(0.04, 1.0)),
         sphere: meshes.add(Sphere::new(0.5)),
         plate: meshes.add(Cuboid::new(1.0, 0.08, 1.0)),
-        pillar: meshes.add(Cylinder::new(1.4, 300.0)),
+        cone: meshes.add(Cone::new(0.5, 1.0)),
     };
     commands.insert_resource(lib);
 }
 
-pub fn build_matlib(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
+pub fn build_matlib(
+    mut commands: Commands,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let rock_tex = images.add(rock_texture());
+    let hull_tex = images.add(hull_texture());
+    let rust_tex = images.add(rust_texture());
     let lib = MatLib {
         metal_light: materials.add(mat(Color::srgb(0.62, 0.64, 0.68))),
         metal_dark: materials.add(mat(Color::srgb(0.25, 0.27, 0.3))),
-        hull_white: materials.add(mat(Color::srgb(0.82, 0.82, 0.8))),
-        rust: materials.add(mat(Color::srgb(0.5, 0.3, 0.18))),
+        hull_white: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.95, 0.95, 0.93),
+            base_color_texture: Some(hull_tex.clone()),
+            perceptual_roughness: 0.55,
+            metallic: 0.25,
+            ..default()
+        }),
+        rust: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.95, 0.85, 0.8),
+            base_color_texture: Some(rust_tex),
+            perceptual_roughness: 0.9,
+            ..default()
+        }),
         glass: materials.add(StandardMaterial {
             base_color: Color::srgba(0.35, 0.55, 0.7, 0.85),
             emissive: LinearRgba::rgb(0.1, 0.16, 0.2),
@@ -84,7 +239,12 @@ pub fn build_matlib(mut commands: Commands, mut materials: ResMut<Assets<Standar
             metallic: 0.4,
             ..default()
         }),
-        rock: materials.add(mat(Color::srgb(0.16, 0.16, 0.18))),
+        rock: materials.add(StandardMaterial {
+            base_color: Color::srgb(1.05, 1.05, 1.1),
+            base_color_texture: Some(rock_tex.clone()),
+            perceptual_roughness: 0.98,
+            ..default()
+        }),
         silicon: materials.add(StandardMaterial {
             base_color: Color::srgb(0.42, 0.48, 0.58),
             emissive: LinearRgba::rgb(0.05, 0.07, 0.1),
@@ -117,7 +277,13 @@ pub fn build_matlib(mut commands: Commands, mut materials: ResMut<Assets<Standar
             perceptual_roughness: 0.4,
             ..default()
         }),
-        capsule: materials.add(mat(Color::srgb(0.88, 0.88, 0.86))),
+        capsule: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.98, 0.98, 0.95),
+            base_color_texture: Some(hull_tex),
+            perceptual_roughness: 0.5,
+            metallic: 0.2,
+            ..default()
+        }),
         capsule_accent: materials.add(mat(Color::srgb(0.9, 0.45, 0.1))),
         solar: materials.add(StandardMaterial {
             base_color: Color::srgb(0.12, 0.2, 0.45),
@@ -138,6 +304,12 @@ pub fn build_matlib(mut commands: Commands, mut materials: ResMut<Assets<Standar
             ..default()
         }),
         antenna: materials.add(mat(Color::srgb(0.7, 0.7, 0.75))),
+        battery_green: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.35, 0.95, 0.4),
+            emissive: LinearRgba::rgb(0.1, 0.5, 0.15),
+            perceptual_roughness: 0.4,
+            ..default()
+        }),
         ghost_ok: materials.add(StandardMaterial {
             base_color: Color::srgba(0.3, 1.0, 0.4, 0.45),
             alpha_mode: AlphaMode::Blend,
@@ -150,40 +322,9 @@ pub fn build_matlib(mut commands: Commands, mut materials: ResMut<Assets<Standar
             unlit: true,
             ..default()
         }),
-        marker_capsule: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.3, 1.0, 0.5, 0.28),
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        }),
-        marker_ship: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.35, 0.55, 1.0, 0.28),
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        }),
-        marker_field: materials.add(StandardMaterial {
-            base_color: Color::srgba(1.0, 0.9, 0.3, 0.28),
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        }),
-        marker_nav: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.9, 0.4, 1.0, 0.28),
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        }),
         scar: materials.add(StandardMaterial {
             base_color: Color::srgb(0.07, 0.065, 0.06),
             perceptual_roughness: 1.0,
-            ..default()
-        }),
-        flash: materials.add(StandardMaterial {
-            base_color: Color::srgba(1.0, 0.6, 0.2, 0.9),
-            emissive: LinearRgba::rgb(2.0, 1.1, 0.35),
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
             ..default()
         }),
     };
@@ -212,15 +353,6 @@ pub struct GhostState {
     pub entity: Option<Entity>,
 }
 
-/// Метки-столбы.
-#[derive(Resource, Default)]
-pub struct MarkerState {
-    pub key: String,
-}
-
-#[derive(Component)]
-pub struct MarkerPillar;
-
 /// Очередь ударов метеоритов (из событий) и активные вспышки.
 #[derive(Resource, Default)]
 pub struct EffectSpawnQueue {
@@ -240,6 +372,7 @@ fn prop_hidden(obj: &WorldObj) -> bool {
         ObjKind::Probe { .. } => obj.looted,
         ObjKind::Satellite { .. } => obj.amount < 1.0,
         ObjKind::Building { .. } => obj.hp <= 0.0,
+        ObjKind::Kit { .. } => obj.looted,
         _ => false,
     }
 }
@@ -248,6 +381,7 @@ fn prop_hidden(obj: &WorldObj) -> bool {
 pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terrain: &Terrain, obj: &WorldObj) -> Entity {
     let h = terrain.height(obj.pos.x, obj.pos.z);
     let root_pos = Vec3::new(obj.pos.x, h, obj.pos.z);
+    let variant = (crate::game::rng::hash2(obj.id as i64, 7, 0x1A2B) * 4.0) as usize % 4;
     let mut e = commands.spawn((
         Transform {
             translation: root_pos,
@@ -262,17 +396,73 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
     match &obj.kind {
         ObjKind::Capsule => {
             e.with_children(|p| {
-                p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.capsule.clone()), Transform::from_translation(Vec3::Y * 1.4).with_scale(Vec3::new(3.2, 2.8, 3.2))));
-                p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.capsule.clone()), Transform::from_translation(Vec3::Y * 2.8).with_scale(Vec3::new(3.0, 2.2, 3.0))));
-                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.capsule_accent.clone()), Transform::from_translation(Vec3::Y * 0.6).with_scale(Vec3::new(3.3, 0.35, 3.3))));
-                p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.antenna.clone()), Transform::from_translation(Vec3::Y * 4.2).with_scale(Vec3::new(1.0, 1.2, 1.0))));
+                // опорное кольцо-постамент
+                p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.capsule_accent.clone()), Transform::from_translation(Vec3::Y * 0.22).with_scale(Vec3::new(4.9, 0.45, 4.9))));
+                // корпус (текстурированные панели)
+                p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.capsule.clone()), Transform::from_translation(Vec3::Y * 2.55).with_scale(Vec3::new(5.4, 4.7, 5.4))));
+                // носовой конус
+                p.spawn((Mesh3d(meshes.cone.clone()), MeshMaterial3d(mats.capsule.clone()), Transform::from_translation(Vec3::Y * 6.15).with_scale(Vec3::new(4.3, 2.5, 4.3))));
+                // антенна + сигнальный маяк
+                p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.antenna.clone()), Transform::from_translation(Vec3::Y * 7.9).with_scale(Vec3::new(1.0, 1.4, 1.0))));
+                p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.capsule_accent.clone()), Transform::from_translation(Vec3::Y * 8.6).with_scale(Vec3::new(0.5, 0.5, 0.5))));
+                // посадочные опоры с башмаками
+                for i in 0..4 {
+                    let a = i as f32 * std::f32::consts::TAU / 4.0 + 0.78;
+                    let (dx, dz) = (a.cos(), a.sin());
+                    p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.metal_dark.clone()),
+                        Transform::from_translation(Vec3::new(dx * 1.6, 1.0, dz * 1.6))
+                            .with_rotation(Quat::from_axis_angle(Vec3::new(-dz, 0.0, dx).normalize(), 0.42))
+                            .with_scale(Vec3::new(0.7, 3.0, 0.7))));
+                    p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.metal_dark.clone()),
+                        Transform::from_translation(Vec3::new(dx * 2.5, 0.12, dz * 2.5)).with_scale(Vec3::new(1.3, 0.3, 1.3))));
+                }
+                // грузовой отсек (бор -X): тёмная ниша + оранжевые направляющие
+                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_dark.clone()),
+                    Transform::from_translation(Vec3::new(-2.68, 1.5, 0.0)).with_scale(Vec3::new(0.12, 2.4, 2.0))));
+                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.capsule_accent.clone()),
+                    Transform::from_translation(Vec3::new(-2.72, 2.85, 0.0)).with_scale(Vec3::new(0.1, 0.18, 2.1))));
+                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.capsule_accent.clone()),
+                    Transform::from_translation(Vec3::new(-2.72, 0.15, 0.0)).with_scale(Vec3::new(0.1, 0.18, 2.1))));
+                // иллюминаторы
+                for dx in [-1.2f32, 1.2] {
+                    p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.glass.clone()),
+                        Transform::from_translation(Vec3::new(dx, 3.1, 2.68)).with_scale(Vec3::new(1.0, 0.8, 0.08))));
+                }
+                // RCS-сопла по низу
+                for i in 0..4 {
+                    let a = i as f32 * std::f32::consts::TAU / 4.0;
+                    p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.metal_dark.clone()),
+                        Transform::from_translation(Vec3::new(a.cos() * 1.6, 0.35, a.sin() * 1.6)).with_scale(Vec3::new(0.5, 0.7, 0.5))));
+                }
+            });
+        }
+        ObjKind::Kit { slot } => {
+            let accent = match slot {
+                1 => mats.o2_stripe.clone(),
+                2 => mats.solar.clone(),
+                3 => mats.battery_green.clone(),
+                _ => mats.capsule_accent.clone(),
+            };
+            e.with_children(|p| {
+                // палета под набором
+                p.spawn((Mesh3d(meshes.plate.clone()), MeshMaterial3d(mats.metal_dark.clone()),
+                    Transform::from_translation(Vec3::Y * 0.06).with_scale(Vec3::new(1.7, 1.0, 1.3))));
+                // сложенный узел в транспортной упаковке
+                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_light.clone()),
+                    Transform::from_translation(Vec3::Y * 0.45).with_rotation(Quat::from_rotation_y(0.3)).with_scale(Vec3::new(1.05, 0.62, 0.8))));
+                // цветовая маркировка назначения
+                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(accent),
+                    Transform::from_translation(Vec3::new(0.0, 0.45, 0.41)).with_rotation(Quat::from_rotation_y(0.3)).with_scale(Vec3::new(1.06, 0.2, 0.05))));
+                // транспортная ручка
+                p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.metal_dark.clone()),
+                    Transform::from_translation(Vec3::new(0.0, 0.82, 0.0)).with_scale(Vec3::new(1.0, 0.5, 1.0))));
             });
         }
         ObjKind::ShipHull => {
             e.with_children(|p| {
                 p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.hull_white.clone()), Transform::from_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(6.0, 16.0, 6.0))));
                 p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::new(0.0, 0.0, 8.2)).with_scale(Vec3::new(5.6, 2.0, 5.6))));
-                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rust.clone()), Transform::from_translation(Vec3::new(2.5, 1.5, -3.0)).with_rotation(Quat::from_rotation_z(0.5)).with_scale(Vec3::new(3.0, 0.25, 4.0))));
+                p.spawn((Mesh3d(meshes.plate.clone()), MeshMaterial3d(mats.rust.clone()), Transform::from_translation(Vec3::new(2.5, 1.5, -3.0)).with_rotation(Quat::from_rotation_z(0.5)).with_scale(Vec3::new(3.0, 4.0, 4.0))));
             });
         }
         ObjKind::ShipEngine => {
@@ -298,8 +488,40 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
         }
         ObjKind::Debris { .. } => {
             e.with_children(|p| {
-                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rust.clone()), Transform::from_translation(Vec3::Y * 0.25).with_rotation(Quat::from_rotation_z(0.3)).with_scale(Vec3::new(1.1, 0.5, 0.9))));
-                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::new(0.6, 0.05, 0.4)).with_rotation(Quat::from_rotation_x(0.4)).with_scale(Vec3::new(0.6, 0.4, 0.5))));
+                match variant {
+                    0 => {
+                        // сорванные обшивочные плиты
+                        p.spawn((Mesh3d(meshes.plate.clone()), MeshMaterial3d(mats.rust.clone()),
+                            Transform::from_translation(Vec3::Y * 0.28).with_rotation(Quat::from_rotation_z(0.22)).with_scale(Vec3::new(2.0, 1.0, 1.4))));
+                        p.spawn((Mesh3d(meshes.plate.clone()), MeshMaterial3d(mats.metal_light.clone()),
+                            Transform::from_translation(Vec3::new(0.5, 0.5, -0.3)).with_rotation(Quat::from_rotation_x(-0.9)).with_scale(Vec3::new(1.5, 1.0, 1.2))));
+                    }
+                    1 => {
+                        // ферма-балка
+                        p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rust.clone()),
+                            Transform::from_translation(Vec3::Y * 0.32).with_rotation(Quat::from_rotation_y(0.5)).with_scale(Vec3::new(2.2, 0.35, 0.35))));
+                        p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rust.clone()),
+                            Transform::from_translation(Vec3::new(0.2, 0.75, 0.1)).with_rotation(Quat::from_rotation_z(0.5)).with_scale(Vec3::new(1.8, 0.3, 0.3))));
+                        p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_dark.clone()),
+                            Transform::from_translation(Vec3::new(-0.6, 0.2, 0.0)).with_rotation(Quat::from_rotation_z(0.9)).with_scale(Vec3::new(1.0, 0.22, 0.22))));
+                    }
+                    2 => {
+                        // разорванная труба
+                        p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.metal_dark.clone()),
+                            Transform::from_translation(Vec3::Y * 0.42).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(1.0, 2.4, 1.0))));
+                        p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.rust.clone()),
+                            Transform::from_translation(Vec3::new(0.9, 0.25, 0.2)).with_rotation(Quat::from_rotation_x(0.7)).with_scale(Vec3::new(1.3, 0.9, 1.3))));
+                    }
+                    _ => {
+                        // вскрытая приборная панель
+                        p.spawn((Mesh3d(meshes.plate.clone()), MeshMaterial3d(mats.hull_white.clone()),
+                            Transform::from_translation(Vec3::Y * 0.18).with_rotation(Quat::from_rotation_y(0.3)).with_scale(Vec3::new(1.8, 1.0, 1.5))));
+                        p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_light.clone()),
+                            Transform::from_translation(Vec3::new(0.2, 0.45, 0.1)).with_rotation(Quat::from_rotation_y(0.8)).with_scale(Vec3::new(0.7, 0.5, 0.6))));
+                        p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rust.clone()),
+                            Transform::from_translation(Vec3::new(-0.5, 0.3, -0.2)).with_rotation(Quat::from_rotation_z(0.35)).with_scale(Vec3::new(0.6, 0.4, 0.5))));
+                    }
+                }
             });
         }
         ObjKind::Satellite { variant, .. } => {
@@ -325,6 +547,8 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
             });
         }
         ObjKind::Mineral { m } => {
+            // часть жил торчит прямо из скалы-хозяина (п.12)
+            let host = crate::game::rng::hash2(obj.id as i64, 31, 0x0BE5) > 0.42;
             let (mt, n) = match m {
                 MineralType::Silicon => (mats.silicon.clone(), 3),
                 MineralType::Iron => (mats.iron.clone(), 2),
@@ -338,26 +562,51 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
                 _ => 1.0,
             };
             e.with_children(|p| {
+                if host {
+                    p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.rock.clone()),
+                        Transform::from_translation(Vec3::Y * size * 0.5).with_scale(Vec3::new(size * 2.3, size * 1.5, size * 2.0))));
+                }
                 for i in 0..n {
                     let a = (i as f32) * std::f32::consts::TAU / n as f32 + 0.6;
-                    let off = Vec3::new(a.cos() * 0.5 * size, size * 0.7, a.sin() * 0.5 * size);
+                    let y0 = if host { size * 1.05 } else { size * 0.7 };
+                    let rr = if host { size * 0.85 } else { size * 0.5 };
+                    let off = Vec3::new(a.cos() * rr, y0, a.sin() * rr);
                     p.spawn((
                         Mesh3d(meshes.box_.clone()),
                         MeshMaterial3d(mt.clone()),
                         Transform::from_translation(off)
                             .with_rotation(Quat::from_rotation_z(a) * Quat::from_rotation_x(0.5))
-                            .with_scale(Vec3::new(size * 0.7, size * 1.5, size * 0.7)),
+                            .with_scale(Vec3::new(size * 0.62, size * 1.35, size * 0.62)),
                     ));
                 }
             });
         }
         ObjKind::Rock { size } => {
+            let s = *size;
             e.with_children(|p| {
-                p.spawn((
-                    Mesh3d(meshes.sphere.clone()),
-                    MeshMaterial3d(mats.rock.clone()),
-                    Transform::from_translation(Vec3::Y * size * 0.35).with_scale(Vec3::new(size * 2.0, size * 1.3, size * 1.7)),
-                ));
+                if s < 4.5 {
+                    // валун
+                    p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.rock.clone()),
+                        Transform::from_translation(Vec3::Y * s * 0.32).with_scale(Vec3::new(s * 2.0, s * 1.3, s * 1.7))));
+                    if s > 2.0 {
+                        p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.rock.clone()),
+                            Transform::from_translation(Vec3::new(s * 0.9, s * 0.16, s * 0.5)).with_scale(Vec3::new(s * 0.7, s * 0.45, s * 0.6))));
+                    }
+                } else if s < 8.5 {
+                    // большой камень: глыба + примкнувшие блоки
+                    p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.rock.clone()),
+                        Transform::from_translation(Vec3::Y * s * 0.3).with_scale(Vec3::new(s * 1.9, s * 1.2, s * 1.6))));
+                    p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rock.clone()),
+                        Transform::from_translation(Vec3::new(-s * 0.55, s * 0.18, s * 0.3)).with_rotation(Quat::from_rotation_y(0.7) * Quat::from_rotation_z(0.12)).with_scale(Vec3::new(s * 0.85, s * 0.5, s * 0.7))));
+                    p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.rock.clone()),
+                        Transform::from_translation(Vec3::new(s * 0.6, s * 0.12, -s * 0.45)).with_scale(Vec3::new(s * 0.8, s * 0.5, s * 0.7))));
+                } else {
+                    // монолитная скала: плита на ребре
+                    p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rock.clone()),
+                        Transform::from_translation(Vec3::Y * s * 0.42).with_rotation(Quat::from_rotation_y(0.9) * Quat::from_rotation_z(0.14)).with_scale(Vec3::new(s * 1.35, s * 0.75, s * 0.95))));
+                    p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.rock.clone()),
+                        Transform::from_translation(Vec3::new(s * 0.35, s * 0.14, -s * 0.3)).with_scale(Vec3::new(s * 0.9, s * 0.35, s * 0.8))));
+                }
             });
         }
         ObjKind::Building { b } => match b {
@@ -383,6 +632,21 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
                     p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::Y * 2.3).with_scale(Vec3::new(2.0, 0.8, 2.0))));
                 });
             }
+            BuildingKind::Battery => {
+                e.with_children(|p| {
+                    // корпус аккумулятора
+                    p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_dark.clone()),
+                        Transform::from_translation(Vec3::Y * 0.65).with_scale(Vec3::new(1.9, 1.3, 1.4))));
+                    // индикатор заряда
+                    p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.battery_green.clone()),
+                        Transform::from_translation(Vec3::new(0.0, 0.95, 0.71)).with_scale(Vec3::new(1.2, 0.22, 0.05))));
+                    // силовые клеммы
+                    for dx in [-0.55f32, 0.55] {
+                        p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.metal_light.clone()),
+                            Transform::from_translation(Vec3::new(dx, 1.45, 0.0)).with_scale(Vec3::new(0.35, 0.35, 0.35))));
+                    }
+                });
+            }
             BuildingKind::Synthesizer => {
                 e.with_children(|p| {
                     p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.synth_body.clone()), Transform::from_translation(Vec3::Y * 0.8).with_scale(Vec3::new(1.8, 1.6, 1.8))));
@@ -405,6 +669,7 @@ pub fn world_sync(
     mut terrain: ResMut<TerrainState>,
     mut mesh_assets: ResMut<Assets<Mesh>>,
     mut mat_assets: ResMut<Assets<StandardMaterial>>,
+    mut img_assets: ResMut<Assets<Image>>,
     mut vis_q: Query<(&mut Visibility, &mut InheritedVisibility)>,
 ) {
     // 1) Смена мира: пересборка рельефа
@@ -415,7 +680,7 @@ pub fn world_sync(
         for (_, e) in props.map.drain() {
             commands.entity(e).despawn();
         }
-        let e = crate::view::terrain::build_terrain(&mut commands, &mut mesh_assets, &mut mat_assets, &game.0.terrain);
+        let e = crate::view::terrain::build_terrain(&mut commands, &mut mesh_assets, &mut mat_assets, &mut img_assets, &game.0.terrain);
         terrain.entity = Some(e);
         terrain.built_seed = game.0.seed;
     }
@@ -470,6 +735,7 @@ pub fn ghost_update(
         BuildingKind::Bench => Vec3::new(2.2, 1.2, 1.2),
         BuildingKind::SolarPanel => Vec3::new(3.4, 0.6, 2.0),
         BuildingKind::O2Generator => Vec3::new(1.4, 2.2, 1.4),
+        BuildingKind::Battery => Vec3::new(1.9, 1.4, 1.4),
         BuildingKind::Synthesizer => Vec3::new(1.8, 1.8, 1.8),
     };
     let pos = game.0.build_ghost;
@@ -497,46 +763,6 @@ pub fn ghost_update(
                 m.0 = mat;
             }
         }
-    }
-}
-
-/// Метки-столбы над важными точками.
-pub fn markers_update(
-    mut commands: Commands,
-    game: Res<Game>,
-    meshes: Res<MeshLib>,
-    mats: Res<MatLib>,
-    mut state: ResMut<MarkerState>,
-    q: Query<Entity, With<MarkerPillar>>,
-) {
-    let mut key = String::new();
-    for m in &game.0.marker_cache {
-        key.push_str(&format!("{:.0},{:.0}:{:?};", m.pos.x, m.pos.z, m.kind));
-    }
-    if state.key == key {
-        return;
-    }
-    state.key = key;
-    // убрать прежние столбы
-    for e in &q {
-        commands.entity(e).despawn();
-    }
-    for m in &game.0.marker_cache {
-        let mat = match m.kind {
-            crate::game::MarkerKind::Capsule => mats.marker_capsule.clone(),
-            crate::game::MarkerKind::Ship => mats.marker_ship.clone(),
-            crate::game::MarkerKind::Field => mats.marker_field.clone(),
-            crate::game::MarkerKind::Nav => mats.marker_nav.clone(),
-        };
-        let h = game.0.terrain.height(m.pos.x, m.pos.z);
-        commands.spawn((
-            MarkerPillar,
-            Mesh3d(meshes.pillar.clone()),
-            MeshMaterial3d(mat),
-            Transform::from_translation(Vec3::new(m.pos.x, h + 140.0, m.pos.z)),
-            Visibility::Visible,
-            InheritedVisibility::default(),
-        ));
     }
 }
 

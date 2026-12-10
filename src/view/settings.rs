@@ -1,6 +1,7 @@
 //! Настройки игры (вид): чувствительность мыши, FOV, качество теней.
 //! Хранятся в krater7_settings.json рядом с .exe, применяются на лету.
 
+use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Resource, Clone, Debug, Serialize, Deserialize)]

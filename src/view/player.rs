@@ -12,6 +12,7 @@ use crate::view::Game;
 #[derive(Component)]
 pub struct MainCamera;
 
+/// Базовая чувствительность мыши (масштабируется в настройках).
 const MOUSE_SENS: f32 = 0.0023;
 pub const BASE_FOV: f32 = 1.22; // ~70°
 
@@ -22,15 +23,17 @@ pub fn input_and_tick(
     mouse_btn: Res<ButtonInput<MouseButton>>,
     mouse: Res<AccumulatedMouseMotion>,
     time: Res<Time>,
+    settings: Res<crate::view::settings::Settings>,
 ) {
     let dt = time.delta_secs();
     let g = &mut game.0;
     let playing = matches!(g.screen, Screen::Play);
 
     // Мышь: только в игре
-    if playing && !g.pause_open && g.reading.is_none() && !g.inv_open && !g.craft_open && !g.build_open {
-        g.input.yaw_delta = -mouse.delta.x * MOUSE_SENS;
-        g.input.pitch_delta = -mouse.delta.y * MOUSE_SENS;
+    if playing && !g.pause_open && !g.settings_open && g.reading.is_none() && !g.inv_open && !g.craft_open && !g.build_open {
+        let sens = MOUSE_SENS * settings.sens;
+        g.input.yaw_delta = -mouse.delta.x * sens;
+        g.input.pitch_delta = -mouse.delta.y * sens;
         g.player.yaw += g.input.yaw_delta;
         g.player.pitch = (g.player.pitch + g.input.pitch_delta).clamp(-1.45, 1.45);
     }
@@ -63,6 +66,9 @@ pub fn input_and_tick(
     if keys.just_pressed(KeyCode::Escape) {
         if g.reading.is_some() {
             g.lore_close();
+        } else if g.settings_open {
+            g.settings_open = false; // назад в паузу
+            g.pause_open = true;
         } else if g.build_mode.is_some() {
             g.cancel_build();
         } else {
@@ -152,13 +158,14 @@ pub fn camera_update(
     mut q: Query<(&mut Transform, &mut Projection), With<MainCamera>>,
     mut qcur: Query<&mut Window, With<PrimaryWindow>>,
     time: Res<Time>,
+    settings: Res<crate::view::settings::Settings>,
 ) {
     let g = &game.0;
     let Ok((mut tr, mut proj)) = q.single_mut() else {
         return;
     };
     if let Projection::Perspective(p) = proj.as_mut() {
-        p.fov = BASE_FOV;
+        p.fov = settings.fov_rad();
     }
     let t = time.elapsed_secs();
 
@@ -229,6 +236,7 @@ pub fn camera_update(
         let cur = &mut win.cursor_options;
         let locked = matches!(g.screen, Screen::Play)
             && !g.pause_open
+            && !g.settings_open
             && g.reading.is_none()
             && !g.inv_open
             && !g.craft_open

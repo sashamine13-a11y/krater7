@@ -14,6 +14,7 @@ pub fn build_terrain(
     commands: &mut Commands,
     meshes: &mut ResMut<Assets<Mesh>>,
     materials: &mut ResMut<Assets<StandardMaterial>>,
+    images: &mut ResMut<Assets<Image>>,
     t: &Terrain,
 ) -> Entity {
     let n = N;
@@ -68,8 +69,22 @@ pub fn build_terrain(
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_indices(Indices::U32(indices));
 
+    // Текстура реголита поверх вертексных цветов: мелкая зернистость без
+    // мерцания вдали (mip-цепочка + анизотропия внутри Image)
+    let ground = crate::view::props::make_tex(256, 256, &|u, v| {
+        let n = crate::view::props::tex_noise(u, v, 0x60);
+        let m = crate::view::props::tex_noise(u * 9.0, v * 9.0, 0x61);
+        let l = 0.82 + 0.16 * n + 0.06 * m;
+        if crate::view::props::tex_noise(u * 4.0, v * 4.0, 0x62) > 0.94 {
+            [l * 0.78, l * 0.78, l * 0.82] // тёмные пятна породы
+        } else {
+            [l * 1.02, l * 1.0, l * 0.97]
+        }
+    });
     let mat = materials.add(StandardMaterial {
         base_color: Color::WHITE,
+        base_color_texture: Some(images.add(ground)),
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(16.0)),
         perceptual_roughness: 0.96,
         metallic: 0.0,
         ..default()

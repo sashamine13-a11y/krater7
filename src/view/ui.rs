@@ -3,6 +3,7 @@
 //! Постоянные HUD-элементы обновляются каждый кадр; оверлеи пересоздаются
 //! при смене экрана или раз в 0.3 с (динамическое содержимое).
 
+use bevy::ecs::relationship::RelatedSpawner;
 use bevy::prelude::*;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::text::{JustifyText, LineBreak};
@@ -65,6 +66,13 @@ pub enum UiAction {
     Build(usize),
     IntroSkip,
     WinMenu,
+    SettingsOpen,
+    SettingsBack,
+    /// Изменить чувствительность: +1/-1 шаг.
+    SensAdjust(i32),
+    /// Изменить FOV: +1/-1 шаг (в градусах/5).
+    FovAdjust(i32),
+    ShadowsCycle,
 }
 
 /// Реестр HUD-сущностей.
@@ -101,6 +109,7 @@ pub enum OverlayKind {
     Menu,
     Intro,
     Pause,
+    Settings,
     Inventory,
     Craft,
     Build,
@@ -153,6 +162,29 @@ fn spawn_text<T: Component>(p: &mut RelatedSpawnerCommands<ChildOf>, font: &Hand
 }
 
 fn spawn_button(p: &mut RelatedSpawnerCommands<ChildOf>, font: &Handle<Font>, label: &str, action: UiAction, width: f32) -> Entity {
+    p.spawn((
+        Button,
+        Node {
+            width: Val::Px(width),
+            height: Val::Px(42.0),
+            margin: UiRect::all(Val::Px(5.0)),
+            justify_content: JustifyContent::Center,
+            align_items: bevy::ui::AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.13, 0.3, 0.42, 0.92)),
+        BorderRadius::all(Val::Px(7.0)),
+        action,
+    ))
+    .with_children(|b| {
+        b.spawn(text_bundle(font, label, 21.0, Color::srgb(0.95, 0.97, 1.0), JustifyText::Center));
+    })
+    .id()
+}
+
+/// То же для глубоко вложенных спавнеров (RelatedSpawner внутри саб-дерева).
+#[allow(dead_code)]
+fn spawn_button_rs(p: &mut RelatedSpawner<ChildOf>, font: &Handle<Font>, label: &str, action: UiAction, width: f32) -> Entity {
     p.spawn((
         Button,
         Node {
@@ -635,6 +667,7 @@ pub fn overlay_manager(
     mut commands: Commands,
     game: Res<Game>,
     fonts: Res<FontHandles>,
+    settings: Res<crate::view::settings::Settings>,
     mut state: ResMut<OverlayState>,
     time: Res<Time>,
 ) {
@@ -645,6 +678,8 @@ pub fn overlay_manager(
         Screen::Play => {
             if g.reading.is_some() {
                 OverlayKind::Lore
+            } else if g.settings_open {
+                OverlayKind::Settings
             } else if g.pause_open {
                 OverlayKind::Pause
             } else if g.inv_open {
@@ -663,18 +698,24 @@ pub fn overlay_manager(
     };
 
     let refresh_due = state.refresh <= 0.0;
-    if state.kind != want || (refresh_due && matches!(want, OverlayKind::Inventory | OverlayKind::Craft | OverlayKind::Build)) {
+    if state.kind != want || (refresh_due && matches!(want, OverlayKind::Inventory | OverlayKind::Craft | OverlayKind::Build | OverlayKind::Settings)) {
         if let Some(e) = state.entity.take() {
             commands.entity(e).despawn();
         }
         state.kind = want;
-        state.entity = spawn_overlay(&mut commands, &fonts, g, want);
+        state.entity = spawn_overlay(&mut commands, &fonts, g, &settings, want);
         state.refresh = 0.3;
     }
     state.refresh -= time.delta_secs();
 }
 
-fn spawn_overlay(commands: &mut Commands, fonts: &FontHandles, g: &Session, kind: OverlayKind) -> Option<Entity> {
+fn spawn_overlay(
+    commands: &mut Commands,
+    fonts: &FontHandles,
+    g: &Session,
+    settings: &crate::view::settings::Settings,
+    kind: OverlayKind,
+) -> Option<Entity> {
     let f = &fonts.regular;
     let fb = &fonts.bold;
     let e = match kind {
@@ -806,9 +847,91 @@ fn spawn_overlay(commands: &mut Commands, fonts: &FontHandles, g: &Session, kind
                 .with_children(|p| {
                     p.spawn(text_bundle(fb, "ПАУЗА", 40.0, Color::srgb(0.95, 0.95, 1.0), JustifyText::Center));
                     spawn_button(p, f, "Продолжить", UiAction::Resume, 340.0);
+                    spawn_button(p, f, "Настройки", UiAction::SettingsOpen, 340.0);
                     spawn_button(p, f, "Сохранить (F5)", UiAction::Save, 340.0);
                     spawn_button(p, f, "Загрузить (F9)", UiAction::Load, 340.0);
                     spawn_button(p, f, "Выход из игры", UiAction::Quit, 340.0);
+                });
+            });
+            b.id()
+        }
+        OverlayKind::Settings => {
+            let st = &settings;
+            let mut b = commands.spawn(panel_root());
+            b.with_children(|p| {
+                p.spawn((
+                    Node {
+                        width: Val::Px(520.0),
+                        padding: UiRect::all(Val::Px(24.0)),
+                        flex_direction: bevy::ui::FlexDirection::Column,
+                        align_items: bevy::ui::AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.07, 0.1, 0.14, 0.96)),
+                    BorderRadius::all(Val::Px(12.0)),
+                ))
+                .with_children(|c| {
+                    c.spawn(text_bundle(fb, "НАСТРОЙКИ", 32.0, Color::srgb(0.95, 0.95, 1.0), JustifyText::Center));
+                    let row = |c: &mut RelatedSpawnerCommands<ChildOf>, label: &str, value: &str, minus: UiAction, plus: UiAction| {
+                        c.spawn((
+                            Node {
+                                flex_direction: bevy::ui::FlexDirection::Row,
+                                align_items: bevy::ui::AlignItems::Center,
+                                justify_content: JustifyContent::SpaceBetween,
+                                margin: UiRect::vertical(Val::Px(6.0)),
+                                width: Val::Percent(100.0),
+                                ..default()
+                            },
+                        ))
+                        .with_children(|r| {
+                            r.spawn(text_bundle(f, label, 19.0, Color::srgb(0.85, 0.88, 0.92), JustifyText::Left));
+                            r.spawn((Node {
+                                flex_direction: bevy::ui::FlexDirection::Row,
+                                align_items: bevy::ui::AlignItems::Center,
+                                column_gap: Val::Px(10.0),
+                                ..default()
+                            },))
+                            .with_children(|b| {
+                                spawn_button(b, f, "−", minus, 44.0);
+                                b.spawn(text_bundle(f, value, 19.0, Color::srgb(1.0, 0.9, 0.55), JustifyText::Center));
+                                spawn_button(b, f, "+", plus, 44.0);
+                            });
+                        });
+                    };
+                    row(
+                        &mut *c,
+                        "Чувствительность мыши",
+                        &format!("{:.1}×", st.sens),
+                        UiAction::SensAdjust(-1),
+                        UiAction::SensAdjust(1),
+                    );
+                    row(
+                        &mut *c,
+                        "Угол обзора (FOV)",
+                        &format!("{:.0}°", st.fov_deg),
+                        UiAction::FovAdjust(-1),
+                        UiAction::FovAdjust(1),
+                    );
+                    // Тени: одна кнопка цикла
+                    c.spawn((
+                        Node {
+                            flex_direction: bevy::ui::FlexDirection::Row,
+                            align_items: bevy::ui::AlignItems::Center,
+                            justify_content: JustifyContent::SpaceBetween,
+                            margin: UiRect::vertical(Val::Px(6.0)),
+                            width: Val::Percent(100.0),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|r| {
+                        r.spawn(text_bundle(f, "Тени", 19.0, Color::srgb(0.85, 0.88, 0.92), JustifyText::Left));
+                        spawn_button(r, f, st.shadows_label(), UiAction::ShadowsCycle, 160.0);
+                    });
+                    c.spawn((Node {
+                        height: Val::Px(10.0),
+                        ..default()
+                    },));
+                    spawn_button(c, f, "Назад (Esc)", UiAction::SettingsBack, 300.0);
                 });
             });
             b.id()
@@ -957,13 +1080,21 @@ fn spawn_overlay(commands: &mut Commands, fonts: &FontHandles, g: &Session, kind
                 .with_children(|c| {
                     c.spawn(text_bundle(fb, "СТРОИТЕЛЬСТВО  [B — закрыть]", 30.0, Color::srgb(0.95, 0.95, 1.0), JustifyText::Left));
                     for (i, def) in BUILDS.iter().enumerate() {
-                        let costs: String = def
-                            .ins
-                            .iter()
-                            .map(|(k, n)| format!("{}×{}", k.name_ru(), n))
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let afford = def.ins.iter().all(|(k, n)| g.inv.count(*k) >= *n);
+                        // Стартовый набор: постройка бесплатна, если набор взят у капсулы
+                        let kit_slot = def.kind.kit_slot();
+                        let has_kit = kit_slot.map(|s| g.kits[s]).unwrap_or(false);
+                        let (costs, afford) = if has_kit {
+                            ("НАБОР УСТАНОВЛЕН".to_string(), true)
+                        } else {
+                            let costs: String = def
+                                .ins
+                                .iter()
+                                .map(|(k, n)| format!("{}×{}", k.name_ru(), n))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let afford = def.ins.iter().all(|(k, n)| g.inv.count(*k) >= *n);
+                            (costs, afford)
+                        };
                         c.spawn((
                                 Node {
                                     flex_direction: bevy::ui::FlexDirection::Row,
@@ -1151,6 +1282,7 @@ fn panel_root() -> impl Bundle {
 pub fn ui_actions(
     mut commands: Commands,
     mut game: ResMut<Game>,
+    mut settings: ResMut<crate::view::settings::Settings>,
     sfx: Res<crate::view::sfx::SfxLib>,
     q: Query<(&Interaction, &UiAction), Changed<Interaction>>,
     mut exit: EventWriter<AppExit>,
@@ -1203,6 +1335,23 @@ pub fn ui_actions(
             UiAction::Build(i) => game.0.build_select(*i),
             UiAction::IntroSkip => game.0.skip_intro(),
             UiAction::WinMenu => game.0.to_menu(),
+            UiAction::SettingsOpen => game.0.open_settings(),
+            UiAction::SettingsBack => {
+                game.0.settings_open = false;
+                game.0.pause_open = true;
+            }
+            UiAction::SensAdjust(dir) => {
+                settings.sens = (settings.sens + *dir as f32 * 0.1).clamp(0.4, 2.4);
+                settings.save();
+            }
+            UiAction::FovAdjust(dir) => {
+                settings.fov_deg = (settings.fov_deg + *dir as f32 * 5.0).clamp(60.0, 100.0);
+                settings.save();
+            }
+            UiAction::ShadowsCycle => {
+                settings.shadows_next();
+                settings.save();
+            }
         }
     }
 }

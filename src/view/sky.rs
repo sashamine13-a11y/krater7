@@ -361,7 +361,7 @@ pub fn settings_apply(
     if !settings.is_changed() {
         return;
     }
-    let size = if settings.shadows == 0 { 1024 } else { settings.shadows };
+    let size: usize = if settings.shadows == 0 { 1024 } else { settings.shadows as usize };
     if shadow_map.size != size {
         shadow_map.size = size;
     }

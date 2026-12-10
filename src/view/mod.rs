@@ -3,6 +3,7 @@
 pub mod player;
 pub mod props;
 pub mod sfx;
+pub mod settings;
 pub mod sky;
 pub mod terrain;
 pub mod ui;
@@ -170,11 +171,11 @@ impl Plugin for GameViewPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ClearColor(Color::srgb(0.002, 0.002, 0.005)))
             .insert_resource(Game(Session::new(1)))
+            .insert_resource(settings::Settings::load())
             .init_resource::<ui::ToastState>()
             .init_resource::<props::PropMap>()
             .init_resource::<props::TerrainState>()
             .init_resource::<props::GhostState>()
-            .init_resource::<props::MarkerState>()
             .init_resource::<props::EffectSpawnQueue>()
             .init_resource::<props::Effects>()
             .init_resource::<ui::OverlayState>()
@@ -195,11 +196,11 @@ impl Plugin for GameViewPlugin {
                 (
                     player::input_and_tick,
                     player::camera_update.after(player::input_and_tick),
+                    sky::settings_apply,
                     sky::sky_update.after(player::input_and_tick),
                     sky::sky_visibility.after(player::input_and_tick),
                     props::world_sync.after(player::input_and_tick),
                     props::ghost_update.after(player::input_and_tick),
-                    props::markers_update.after(player::input_and_tick),
                     props::effects_update.after(player::input_and_tick),
                     sfx::play_events
                         .after(player::input_and_tick)
