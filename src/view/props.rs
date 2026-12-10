@@ -41,6 +41,19 @@ pub fn make_tex(
             base.push(255u8);
         }
     }
+    with_mips(w, h, base)
+}
+
+/// Текстура из сырых RGBA-байтов (assets/textures/*.bin — генерируются
+/// scripts/gen_textures.py,_numpy-шум заметно богаче hash-шума make_tex).
+pub fn tex_from_raw(bytes: &'static [u8], w: usize, h: usize) -> Image {
+    let mut base = bytes.to_vec();
+    base.resize(w * h * 4, 255u8); // страховка от короткого/RGB-файла
+    with_mips(w, h, base)
+}
+
+/// RGBA-база → Image с полной mip-цепочкой, Repeat и анизотропной фильтрацией.
+fn with_mips(w: usize, h: usize, base: Vec<u8>) -> Image {
     // Mip-цепочка: box-фильтр 2×2 вниз до 1×1
     let mut levels: Vec<Vec<u8>> = vec![base];
     let mut cw = w;
@@ -103,58 +116,19 @@ pub fn tex_noise(u: f32, v: f32, k: u64) -> f32 {
     crate::game::rng::hash2((u * 4096.0) as i64, (v * 4096.0) as i64, k)
 }
 
-/// Текстура реголита/камня: серый шум, тёмные вкрапления.
+/// Текстура реголита/камня: базальт с прожилками, микрократерами, камешками.
 fn rock_texture() -> Image {
-    make_tex(128, 128, &|u, v| {
-        let n = tex_noise(u, v, 0x50);
-        let m = tex_noise(u * 8.0, v * 8.0, 0x51);
-        let mut l = 0.16 + 0.10 * n + 0.05 * m;
-        if tex_noise(u * 3.0, v * 3.0, 0x77) > 0.93 {
-            l *= 0.55; // тёмные вкрапления породы
-        }
-        [l, l * 1.02, l * 1.06]
-    })
+    tex_from_raw(include_bytes!("../../assets/textures/rock.bin"), 512, 512)
 }
 
-/// Текстура корпусного металла: панели со швами, клёпка, лёгкие потёртости.
+/// Текстура корпусного металла: панели со швами, клёпка, потёртости, грязь.
 fn hull_texture() -> Image {
-    make_tex(128, 128, &|u, v| {
-        let n = tex_noise(u, v, 0x92);
-        let mut l = 0.72 + 0.10 * n;
-        // швы панелей
-        let su = ((u * 4.0).fract() - 0.5).abs();
-        let sv = ((v * 4.0).fract() - 0.5).abs();
-        if su > 0.47 || sv > 0.47 {
-            l *= 0.72;
-        }
-        // клёпка по углам панелей
-        let fu = (u * 4.0).fract();
-        let fv = (v * 4.0).fract();
-        if (fu - 0.08).abs() < 0.02 && (fv - 0.08).abs() < 0.02 {
-            l *= 0.8;
-        }
-        [l * 0.98, l * 0.99, l]
-    })
+    tex_from_raw(include_bytes!("../../assets/textures/hull.bin"), 512, 512)
 }
 
-/// Текстура ржавого металла: коричневая база, тёмные язвы, потёки.
+/// Текстура ржавого металла: язвы коррозии, потёки, выцветшие пятна.
 fn rust_texture() -> Image {
-    make_tex(128, 128, &|u, v| {
-        let n = tex_noise(u, v, 0xA3);
-        let m = tex_noise(u * 6.0, v * 6.0, 0xB4);
-        let streak = ((u * 9.0 + v * 2.0).sin() * 0.5 + 0.5) * 0.08;
-        let l = 0.30 + 0.14 * n + 0.08 * m + streak;
-        let mut r = l * 1.75;
-        let mut g = l * 1.05;
-        let mut b = l * 0.62;
-        if tex_noise(u * 4.0, v * 4.0, 0xC5) > 0.9 {
-            // тёмные язвы коррозии
-            r *= 0.5;
-            g *= 0.5;
-            b *= 0.55;
-        }
-        [r.min(1.0), g.min(1.0), b.min(1.0)]
-    })
+    tex_from_raw(include_bytes!("../../assets/textures/rust.bin"), 512, 512)
 }
 
 /// Библиотека материалов.

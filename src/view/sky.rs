@@ -34,55 +34,10 @@ fn rnd01(state: &mut u64) -> f32 {
     (rng_next(state) >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// Текстура планеты: плавные красные полосы, вихревые завихрения, шапки.
+/// Текстура планеты: полосы, штормовые вихри и шапки (numpy-генерация,
+/// scripts/gen_textures.py; mip-цепочка и Repeat — в tex_from_raw).
 fn planet_texture() -> Image {
-    let w = 1024usize;
-    let h = 512usize;
-    let mut data = Vec::with_capacity(w * h * 4);
-    let mut st: u64 = 0xA11CE_5EED;
-    // полосы: базовый тон меняется по широте (плавные переходы)
-    let band_tone: [[f32; 3]; 5] = [
-        [0.58, 0.28, 0.15],
-        [0.72, 0.38, 0.18],
-        [0.53, 0.24, 0.13],
-        [0.76, 0.44, 0.23],
-        [0.60, 0.29, 0.15],
-    ];
-    for y in 0..h {
-        let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            // плавный выбор полосы: интерполяция между тонами по широте
-            let wob = (v * 18.0 + (u * 6.0 + v * 3.0).sin() * 0.8).sin() * 0.02;
-            let pos = ((v + wob) * 4.999).clamp(0.0, 4.99);
-            let i0 = pos as usize;
-            let f = pos - i0 as f32;
-            let t0 = band_tone[i0.min(4)];
-            let t1 = band_tone[(i0 + 1).min(4)];
-            let m0 = 0.9 + 0.16 * rnd01(&mut st) + 0.05 * (u * 34.0 + v * 9.0).sin();
-            let r = (t0[0] * (1.0 - f) + t1[0] * f) * m0;
-            let g = (t0[1] * (1.0 - f) + t1[1] * f) * m0;
-            let b = (t0[2] * (1.0 - f) + t1[2] * f) * m0;
-            // полярные шапки (светлые)
-            let cap = ((v - 0.5).abs() - 0.44).max(0.0) * 14.0;
-            let cap_f = cap.min(1.0);
-            let r = (r + cap_f * 0.32).min(1.0);
-            let g = (g + cap_f * 0.3).min(1.0);
-            let b = (b + cap_f * 0.27).min(1.0);
-            data.extend_from_slice(&[(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, 255]);
-        }
-    }
-    Image::new(
-        Extent3d {
-            width: w as u32,
-            height: h as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    )
+    crate::view::props::tex_from_raw(include_bytes!("../../assets/textures/planet.bin"), 1024, 512)
 }
 
 /// Градиентная текстура купола 1×256: от зенита (тёмно-синий) к горизонту
@@ -404,13 +359,13 @@ pub fn sky_update(
     if let Ok(mut t) = q.get_mut(sky.stars) {
         t.translation = cam;
     }
-    // Купол неба следует за камерой; ночью градиент темнее (день → глубже синий)
+    // Купол неба следует за камерой; градиент постоянный — без дневного
+    // осветления (свет меняют только солнце/заливка/окружение)
     if let Ok(mut t) = q.get_mut(sky.sky_bg) {
         t.translation = cam;
     }
     if let Some(m) = mats.get_mut(&sky.sky_bg_mat) {
-        let k = 0.30 + 0.75 * sf;
-        m.base_color = Color::srgb(k, k * 1.02, k * 1.1);
+        m.base_color = Color::srgb(1.0, 1.02, 1.10);
     }
 
     // Направленный свет: от солнца на сцену

@@ -41,48 +41,80 @@ pub struct Terrain {
     pub flat_r: f32,    // радиус зоны: внутри шум гаснет почти до нуля
 }
 
+/// Сид шумов единственной карты (объекты тоже фиксированы — см. generate).
+pub const MAP_SEED: u64 = 0xC0FFEE_2026_1201;
+
 impl Terrain {
-    pub fn new(seed: u64) -> Terrain {
-        let mut r = Rng::new(seed ^ 0xA5A5_5A5A_1234_5678);
-        let floor_r = r.range(1980.0, 2150.0);
-        let wall_w = r.range(480.0, 560.0);
-        let rim_h = r.range(390.0, 450.0);
-        let mut craters = Vec::new();
-        for _ in 0..12 {
-            let ang = r.range(0.0, TAU);
-            let dist = r.range(280.0, floor_r - 420.0);
-            craters.push(Depress {
-                x: ang.cos() * dist,
-                z: ang.sin() * dist,
-                r: r.range(24.0, 70.0),
-                d: r.range(4.0, 12.0),
-            });
-        }
-        let mut mounds = Vec::new();
-        for _ in 0..7 {
-            let ang = r.range(0.0, TAU);
-            let dist = r.range(320.0, floor_r - 450.0);
-            mounds.push(Mound {
-                x: ang.cos() * dist,
-                z: ang.sin() * dist,
-                r: r.range(60.0, 160.0),
-                h: r.range(8.0, 22.0),
-            });
-        }
-        // Ровная посадочная зона: определяем до объектов — капсула сядет здесь
-        let fa = r.range(0.0, TAU);
-        let fd = r.range(320.0, (floor_r - 520.0).max(340.0));
+    /// Единственная карта «Тихий»: раскладка кратеров и валов задана вручную
+    /// (процедурная генерация карты убрана; рендер-проверка — scripts/design_map.py).
+    pub fn new(_seed: u64) -> Terrain {
+        let mut craters = vec![
+            // Крупные кратеры [x, z, r, d]
+            Depress { x: -650.0, z: 620.0, r: 95.0, d: 14.0 },  // «Око» — лучи выбросов
+            Depress { x: 600.0, z: 300.0, r: 40.0, d: 7.0 },    // цепочка на восток
+            Depress { x: 680.0, z: 360.0, r: 32.0, d: 5.5 },
+            Depress { x: 760.0, z: 430.0, r: 28.0, d: 5.0 },
+            Depress { x: 560.0, z: 260.0, r: 20.0, d: 3.5 },
+            Depress { x: 840.0, z: 520.0, r: 45.0, d: 8.0 },
+            Depress { x: -400.0, z: -800.0, r: 55.0, d: 9.0 },  // гнездо на СЗ
+            Depress { x: -320.0, z: -720.0, r: 35.0, d: 6.0 },
+            Depress { x: -480.0, z: -880.0, r: 30.0, d: 5.0 },
+            Depress { x: -1150.0, z: 450.0, r: 48.0, d: 8.5 },
+            Depress { x: 120.0, z: 980.0, r: 38.0, d: 6.5 },
+            Depress { x: -900.0, z: -150.0, r: 26.0, d: 4.5 },
+            Depress { x: 350.0, z: -500.0, r: 30.0, d: 5.0 },
+            Depress { x: -200.0, z: 300.0, r: 22.0, d: 4.0 },
+            Depress { x: 1050.0, z: -150.0, r: 34.0, d: 6.0 },
+            // Микрократеры — детализация дна
+            Depress { x: -80.0, z: 60.0, r: 9.0, d: 1.6 },
+            Depress { x: 150.0, z: -120.0, r: 7.0, d: 1.3 },
+            Depress { x: -220.0, z: -60.0, r: 12.0, d: 2.0 },
+            Depress { x: 60.0, z: 240.0, r: 8.0, d: 1.5 },
+            Depress { x: -60.0, z: -260.0, r: 10.0, d: 1.8 },
+            Depress { x: 240.0, z: 80.0, r: 7.0, d: 1.2 },
+            Depress { x: -160.0, z: 180.0, r: 9.0, d: 1.6 },
+            Depress { x: 300.0, z: -240.0, r: 11.0, d: 1.9 },
+            Depress { x: -300.0, z: 120.0, r: 8.0, d: 1.4 },
+            Depress { x: 420.0, z: 120.0, r: 10.0, d: 1.7 },
+            Depress { x: -380.0, z: -200.0, r: 12.0, d: 2.1 },
+            Depress { x: 180.0, z: 380.0, r: 9.0, d: 1.5 },
+            Depress { x: -120.0, z: 420.0, r: 13.0, d: 2.2 },
+            Depress { x: 520.0, z: -60.0, r: 8.0, d: 1.4 },
+            Depress { x: -260.0, z: -380.0, r: 10.0, d: 1.7 },
+            Depress { x: 90.0, z: -420.0, r: 11.0, d: 1.8 },
+            Depress { x: -40.0, z: 560.0, r: 9.0, d: 1.5 },
+            Depress { x: 620.0, z: 180.0, r: 12.0, d: 2.0 },
+            Depress { x: -520.0, z: 40.0, r: 11.0, d: 1.8 },
+            Depress { x: 260.0, z: 560.0, r: 8.0, d: 1.4 },
+            Depress { x: -420.0, z: 560.0, r: 10.0, d: 1.6 },
+            Depress { x: 700.0, z: 40.0, r: 9.0, d: 1.5 },
+            Depress { x: -620.0, z: -320.0, r: 13.0, d: 2.2 },
+            Depress { x: 460.0, z: 660.0, r: 12.0, d: 2.0 },
+        ];
+        let mounds = vec![
+            // Хребет на СВ — линия из четырёх валов
+            Mound { x: 300.0, z: -900.0, r: 140.0, h: 16.0 },
+            Mound { x: 380.0, z: -820.0, r: 150.0, h: 20.0 },
+            Mound { x: 470.0, z: -740.0, r: 150.0, h: 18.0 },
+            Mound { x: 560.0, z: -660.0, r: 140.0, h: 14.0 },
+            Mound { x: -900.0, z: 200.0, r: 120.0, h: 12.0 },
+            Mound { x: 200.0, z: 1100.0, r: 160.0, h: 15.0 },
+            Mound { x: -1100.0, z: -300.0, r: 130.0, h: 14.0 },
+            Mound { x: 900.0, z: 900.0, r: 110.0, h: 10.0 },
+            Mound { x: -560.0, z: 1060.0, r: 100.0, h: 9.0 },
+        ];
+        craters.shrink_to_fit();
         Terrain {
-            seed,
-            floor_r,
-            wall_w,
-            rim_h,
+            seed: MAP_SEED,
+            floor_r: 2050.0,
+            wall_w: 520.0,
+            rim_h: 420.0,
             craters,
             mounds,
-            planet_az: r.range(0.0, TAU),
-            flat_x: fa.cos() * fd,
-            flat_z: fa.sin() * fd,
-            flat_r: r.range(230.0, 320.0),
+            planet_az: 2.1,
+            flat_x: 820.0,
+            flat_z: -540.0,
+            flat_r: 270.0,
         }
     }
 
@@ -110,7 +142,7 @@ impl Terrain {
             let flat = smooth((df - self.flat_r * 0.55) / (self.flat_r * 0.9));
             let damp = 0.10 + 0.90 * flat;
             let n = self.fbm(x, z);
-            h += n * 4.6 * fade * damp;
+            h += n * 5.0 * fade * damp;
             h += und * fade * (0.15 + 0.85 * flat);
         }
         // Мелкие кратеры с валиком
@@ -139,9 +171,9 @@ impl Terrain {
     fn fbm(&self, x: f32, z: f32) -> f32 {
         let mut n = 0.0f32;
         let mut amp = 1.0f32;
-        let mut freq = 1.0 / 41.0;
+        let mut freq = 1.0 / 38.0;
         let mut tot = 0.0f32;
-        for o in 0..3u64 {
+        for o in 0..5u64 {
             n += amp * vnoise(x * freq, z * freq, self.seed.wrapping_add(o * 777));
             tot += amp;
             amp *= 0.5;
@@ -336,10 +368,12 @@ fn push_obj(objs: &mut Vec<WorldObj>, next_id: &mut u32, kind: ObjKind, pos: V2,
     *next_id += 1;
 }
 
-/// Полная генерация мира по сиду.
+/// Полная генерация мира: карта одна и та же при любом сиде сохранённой игры —
+/// раскладка объектов фиксирована (одна карта вместо процедурной генерации).
 pub fn generate(seed: u64) -> GeneratedWorld {
-    let terrain = Terrain::new(seed);
-    let mut rng = Rng::new(seed ^ 0x1BAD_B002_F00D_0001);
+    let _ = seed; // сид больше не влияет на мир
+    let terrain = Terrain::new(MAP_SEED);
+    let mut rng = Rng::new(MAP_SEED ^ 0x1BAD_B002_F00D_0001);
     let mut objs: Vec<WorldObj> = Vec::new();
     let mut next_id = 1u32;
     let mut taken: Vec<(V2, f32)> = Vec::new();

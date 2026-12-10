@@ -16,7 +16,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sens: 1.0, fov_deg: 70.0, shadows: 2048 }
+        Settings { sens: 1.0, fov_deg: 70.0, shadows: 0 }
     }
 }
 
