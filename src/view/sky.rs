@@ -68,6 +68,41 @@ fn sky_dome_texture() -> Image {
     )
 }
 
+/// Атмосферное кольцо планеты 256×256: тонкий яркий лимб у края диска
+/// (диск R занимает r_uv = 1/1.25 = 0.80 квадрата) + мягкий внешний ореол.
+fn limb_texture() -> Image {
+    let s = 256usize;
+    let mut data = Vec::with_capacity(s * s * 4);
+    for y in 0..s {
+        for x in 0..s {
+            let dx = (x as f32 + 0.5) / s as f32 - 0.5;
+            let dy = (y as f32 + 0.5) / s as f32 - 0.5;
+            let r = (dx * dx + dy * dy).sqrt() * 2.0; // 0.5 — край квадрата
+            let limb = 0.85 * (-((r - 0.812) / 0.045).powi(2)).exp();
+            let halo = 0.16 * (-((r - 0.855) / 0.10).powi(2)).exp();
+            let a = (limb + halo).clamp(0.0, 1.0);
+            let (cr, cg, cb) = (0.72, 0.80, 1.0); // холодное рассеяние атмосферы
+            data.extend_from_slice(&[
+                (cr * 255.0) as u8,
+                (cg * 255.0) as u8,
+                (cb * 255.0) as u8,
+                (a * 255.0) as u8,
+            ]);
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: s as u32,
+            height: s as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
 fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -157,6 +192,8 @@ fn stars_mesh() -> Mesh {
 #[derive(Resource)]
 pub struct SkyRefs {
     pub planet: Entity,
+    /// Биллборд атмосферного лимба планеты.
+    pub planet_glow: Entity,
     pub sun: Entity,
     pub glow: Entity,
     pub stars: Entity,
@@ -194,8 +231,9 @@ pub fn sky_setup(
         perceptual_roughness: 1.0,
         metallic: 0.0,
         fog_enabled: false,
-        // заметное собственное свечение: планета видна в любой фазе и ночью
-        emissive: LinearRgba::rgb(0.52, 0.46, 0.42),
+        // слабое собственное свечение: видимость ночью, а дневная сторона и
+        // терминатор — от реального направленного света солнца (фазы!)
+        emissive: LinearRgba::rgb(0.13, 0.115, 0.105),
         emissive_texture: Some(planet_tex),
         ..default()
     });
@@ -205,6 +243,22 @@ pub fn sky_setup(
             MeshMaterial3d(planet_mat),
             Transform::from_translation(Vec3::new(0.0, 20000.0, -SKY_DIST)),
         ))
+        .id();
+
+    // Атмосферный лимб: биллборд-кольцо вокруг силуэта планеты (тонкое яркое
+    // кольцо чуть за краем диска + мягкий ореол). Диск закрывает центр квадрата
+    // своим depth — видно только кольцо за силуэтом.
+    let planet_glow_mesh = meshes.add(Rectangle::new(PLANET_RADIUS * 2.5, PLANET_RADIUS * 2.5));
+    let planet_glow_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(images.add(limb_texture())),
+        unlit: true,
+        fog_enabled: false,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let planet_glow = commands
+        .spawn((Mesh3d(planet_glow_mesh), MeshMaterial3d(planet_glow_mat), Transform::IDENTITY))
         .id();
 
     // Купол неба: большая сфера изнутри с вертикальным градиентом
@@ -296,6 +350,7 @@ pub fn sky_setup(
 
     commands.insert_resource(SkyRefs {
         planet,
+        planet_glow,
         sun,
         glow,
         stars,
@@ -338,11 +393,13 @@ pub fn sky_update(
 ) {
     let cam = game.eye_pos_vec3();
     let sf = sun_factor(game.0.hour());
-    // Планета
+    // Планета и её атмосферный лимб
     let pd = game.0.planet_dir();
-    if let Ok(mut t) = q.get_mut(sky.planet) {
-        t.translation = cam + Vec3::new(pd.x, pd.y, pd.z) * SKY_DIST;
-        t.look_at(cam, Vec3::Y);
+    for e in [sky.planet, sky.planet_glow] {
+        if let Ok(mut t) = q.get_mut(e) {
+            t.translation = cam + Vec3::new(pd.x, pd.y, pd.z) * SKY_DIST;
+            t.look_at(cam, Vec3::Y);
+        }
     }
     // Солнце и гало (биллборды к камере)
     let sd = game.0.sun_dir();

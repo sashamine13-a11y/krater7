@@ -259,6 +259,8 @@ pub enum ObjKind {
     Probe { lore: usize },
     Mineral { m: MineralType },
     Rock { size: f32 },
+    /// Каменные врата: две глыбы-опоры + перекладина (span — пролёт в метрах).
+    Arch { span: f32 },
     Building { b: BuildingKind },
     /// Стартовый набор в сложенном виде у грузового отсека капсулы:
     /// взять [E] → установить через меню строительства [B].
@@ -302,6 +304,7 @@ impl WorldObj {
             ObjKind::Debris { .. } => 3.0,
             ObjKind::Mineral { .. } => 4.0,
             ObjKind::Rock { size } => size * 1.2,
+            ObjKind::Arch { .. } => 0.0, // декор: не интерактивен
             ObjKind::Building { .. } => 2.5,
             ObjKind::Kit { .. } => 6.0,
         }
@@ -634,6 +637,93 @@ pub fn generate(seed: u64) -> GeneratedWorld {
     rocks += spawn_rock(1.2, 3.8, 80); // средние и мелкие валуны
     rocks += spawn_rock(5.0, 8.5, 12); // большие камни
     rocks += spawn_rock(9.0, 14.0, 6); // монолитные скалы
+
+    // 9) Каменные врата-арки: две у подножия хребта СВ, одна на лучах «Око»
+    let arches: [(f32, f32, f32, f32); 3] = [
+        (350.0, -755.0, 26.0, 2.30),
+        (505.0, -700.0, 24.0, 2.35),
+        (-430.0, 520.0, 28.0, 0.80),
+    ];
+    for (ax, az, span, rot) in arches {
+        let p = V2 { x: ax, z: az };
+        taken.push((p, span * 0.5 + 3.0));
+        push_obj(&mut objs, &mut next_id, ObjKind::Arch { span }, p, rot, 0.0);
+    }
+
+    // 10) Осыпи: кольца мелких камней у подножий стен кратеров и валов —
+    // склоны перестают быть «аккуратными», коллизии у камней уже есть
+    // Полнокольца у крупных кратеров (r ≥ 38 м)
+    for c in terrain.craters.iter().filter(|c| c.r >= 38.0) {
+        let n = ((c.r * TAU) / 11.0) as usize;
+        for k in 0..n {
+            if rng.f32() > 0.62 {
+                continue;
+            }
+            let a = (k as f32 / n as f32) * TAU + rng.range(0.0, 0.35);
+            let d = c.r * (1.05 + rng.f32() * 0.18);
+            let p = V2 {
+                x: c.x + a.cos() * d,
+                z: c.z + a.sin() * d,
+            };
+            if p.len() > terrain.floor_r - 120.0 || terrain.slope(p.x, p.z) > 0.85 {
+                continue;
+            }
+            let size = rng.range(0.5, 1.7);
+            push_obj(&mut objs, &mut next_id, ObjKind::Rock { size }, p, rng.range(0.0, TAU), size);
+        }
+    }
+    // Редкие камни у средних кратеров (28..38 м)
+    for c in terrain.craters.iter().filter(|c| (28.0..38.0).contains(&c.r)) {
+        for _ in 0..5 {
+            let a = rng.range(0.0, TAU);
+            let d = c.r * (1.06 + rng.f32() * 0.16);
+            let p = V2 {
+                x: c.x + a.cos() * d,
+                z: c.z + a.sin() * d,
+            };
+            if p.len() > terrain.floor_r - 120.0 || terrain.slope(p.x, p.z) > 0.85 {
+                continue;
+            }
+            let size = rng.range(0.5, 1.5);
+            push_obj(&mut objs, &mut next_id, ObjKind::Rock { size }, p, rng.range(0.0, TAU), size);
+        }
+    }
+    // Подножия валов-выбросов (хребет СВ и крупные одиночные)
+    for m in terrain.mounds.iter().filter(|m| m.h >= 12.0) {
+        let n = ((m.r * TAU) / 13.0) as usize;
+        for k in 0..n {
+            if rng.f32() > 0.55 {
+                continue;
+            }
+            let a = (k as f32 / n as f32) * TAU + rng.range(0.0, 0.35);
+            let d = m.r * (0.82 + rng.f32() * 0.16);
+            let p = V2 {
+                x: m.x + a.cos() * d,
+                z: m.z + a.sin() * d,
+            };
+            if p.len() > terrain.floor_r - 120.0 || terrain.slope(p.x, p.z) > 0.6 {
+                continue;
+            }
+            let size = rng.range(0.6, 2.0);
+            push_obj(&mut objs, &mut next_id, ObjKind::Rock { size }, p, rng.range(0.0, TAU), size);
+        }
+    }
+    // Кластер выбросов «Око»: камни по ореолу
+    if let Some(oc) = terrain.craters.first() {
+        for _ in 0..14 {
+            let a = rng.range(0.0, TAU);
+            let d = oc.r * rng.range(1.2, 2.3);
+            let p = V2 {
+                x: oc.x + a.cos() * d,
+                z: oc.z + a.sin() * d,
+            };
+            if p.len() > terrain.floor_r - 120.0 || terrain.slope(p.x, p.z) > 0.6 {
+                continue;
+            }
+            let size = rng.range(0.8, 2.6);
+            push_obj(&mut objs, &mut next_id, ObjKind::Rock { size }, p, rng.range(0.0, TAU), size);
+        }
+    }
 
     GeneratedWorld { terrain, objects: objs }
 }

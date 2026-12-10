@@ -311,10 +311,11 @@ pub struct PropMap {
     pub map: HashMap<u32, Entity>,
 }
 
-/// Состояние меша рельефа.
+/// Состояние меша рельефа и кольца дальних гор.
 #[derive(Resource, Default)]
 pub struct TerrainState {
     pub entity: Option<Entity>,
+    pub horizon: Option<Entity>,
     pub built_seed: u64,
 }
 
@@ -583,6 +584,54 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
                 }
             });
         }
+        ObjKind::Arch { span } => {
+            // Каменные врата: две глыбы-опоры (каждая стоит на своей высоте —
+            // склон под аркой не обязан быть плоским) + перекладина-плита.
+            let s = *span;
+            let root = terrain.height(obj.pos.x, obj.pos.z);
+            // локальная +X корня после поворота Y даёт мир (cos rot, −sin rot)
+            let (ax, az) = (obj.rot.cos(), -obj.rot.sin());
+            let lx = obj.pos.x - ax * s * 0.5;
+            let lz = obj.pos.z - az * s * 0.5;
+            let rx = obj.pos.x + ax * s * 0.5;
+            let rz = obj.pos.z + az * s * 0.5;
+            let hl = terrain.height(lx, lz) - root;
+            let hr = terrain.height(rx, rz) - root;
+            let pl = 6.4 + s * 0.10;
+            let pr = 6.8 + s * 0.10;
+            let top_l = hl + pl - 0.5;
+            let top_r = hr + pr - 0.5;
+            let tilt = (top_r - top_l).atan2(s);
+            let jitter = crate::game::rng::hash2(obj.id as i64, 13, 0x7E57) * 0.24 - 0.12;
+            e.with_children(|p| {
+                // опоры: слегка наклонённые глыбы
+                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rock.clone()),
+                    Transform::from_translation(Vec3::new(-s * 0.5, hl + pl * 0.5 - 0.5, 0.0))
+                        .with_rotation(Quat::from_rotation_z(0.06 + jitter))
+                        .with_scale(Vec3::new(2.7, pl, 2.7))));
+                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rock.clone()),
+                    Transform::from_translation(Vec3::new(s * 0.5, hr + pr * 0.5 - 0.5, 0.0))
+                        .with_rotation(Quat::from_rotation_z(-0.05 - jitter))
+                        .with_scale(Vec3::new(2.9, pr, 2.6))));
+                // валуны у ног
+                p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.rock.clone()),
+                    Transform::from_translation(Vec3::new(-s * 0.5 + 1.9, hl + 0.25, 1.2))
+                        .with_scale(Vec3::new(1.5, 0.9, 1.3))));
+                p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.rock.clone()),
+                    Transform::from_translation(Vec3::new(s * 0.5 - 1.7, hr + 0.2, -1.0))
+                        .with_scale(Vec3::new(1.3, 0.8, 1.2))));
+                // перекладина между верхами опор + малый капстоун
+                let lintel_y = (top_l + top_r) * 0.5 + 0.55;
+                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rock.clone()),
+                    Transform::from_translation(Vec3::new(0.0, lintel_y, 0.0))
+                        .with_rotation(Quat::from_rotation_z(tilt) * Quat::from_rotation_y(jitter * 0.5))
+                        .with_scale(Vec3::new(s + 5.2, 1.75, 3.6))));
+                p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rock.clone()),
+                    Transform::from_translation(Vec3::new(s * 0.14, lintel_y + 1.15, 0.0))
+                        .with_rotation(Quat::from_rotation_z(tilt))
+                        .with_scale(Vec3::new(3.2, 0.9, 2.6))));
+            });
+        }
         ObjKind::Building { b } => match b {
             BuildingKind::Bench => {
                 e.with_children(|p| {
@@ -646,16 +695,21 @@ pub fn world_sync(
     mut img_assets: ResMut<Assets<Image>>,
     mut vis_q: Query<(&mut Visibility, &mut InheritedVisibility)>,
 ) {
-    // 1) Смена мира: пересборка рельефа
+    // 1) Смена мира: пересборка рельефа и дальнего плана
     if terrain.built_seed != game.0.seed {
         if let Some(e) = terrain.entity.take() {
             commands.entity(e).despawn();
         }
+        if let Some(h) = terrain.horizon.take() {
+            commands.entity(h).despawn();
+        }
         for (_, e) in props.map.drain() {
             commands.entity(e).despawn();
         }
-        let e = crate::view::terrain::build_terrain(&mut commands, &mut mesh_assets, &mut mat_assets, &mut img_assets, &game.0.terrain);
+        let (e, h) =
+            crate::view::terrain::build_terrain(&mut commands, &mut mesh_assets, &mut mat_assets, &mut img_assets, &game.0.terrain);
         terrain.entity = Some(e);
+        terrain.horizon = Some(h);
         terrain.built_seed = game.0.seed;
     }
 

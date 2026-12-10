@@ -669,6 +669,20 @@ impl Session {
     fn near_colliders(&self) -> Vec<(f32, f32, f32, f32, f32)> {
         let mut out = Vec::new();
         for o in &self.objects {
+            // Арка: коллайдеры у двух опор (каждая на своей высоте), пролёт свободен
+            if let ObjKind::Arch { span } = &o.kind {
+                let (ax, az) = (o.rot.cos(), -o.rot.sin());
+                for sgn in [-1.0f32, 1.0] {
+                    let lx = o.pos.x + ax * span * 0.5 * sgn;
+                    let lz = o.pos.z + az * span * 0.5 * sgn;
+                    if (V2 { x: lx, z: lz }).dist(&self.player.pos.xz()) > 10.0 {
+                        continue;
+                    }
+                    let base = self.terrain.height(lx, lz);
+                    out.push((lx, lz, 2.2, base, span * 0.4 + 7.0));
+                }
+                continue;
+            }
             let (r, h) = match &o.kind {
                 ObjKind::Capsule => (2.7, 5.5),
                 ObjKind::Debris { .. } => {
@@ -832,7 +846,7 @@ impl Session {
 
     fn interactive_now(&self, obj: &WorldObj) -> bool {
         match &obj.kind {
-            ObjKind::Rock { .. } | ObjKind::Building { .. } => false,
+            ObjKind::Rock { .. } | ObjKind::Arch { .. } | ObjKind::Building { .. } => false,
             ObjKind::Debris { .. } => !obj.looted,
             ObjKind::Mineral { .. } => obj.amount >= 1.0,
             _ => true,
