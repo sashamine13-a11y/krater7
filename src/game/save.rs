@@ -59,6 +59,9 @@ pub struct Snapshot {
     pub boxes_read: u32,
     pub deaths: u32,
     pub next_building_id: u32,
+    /// Взятые стартовые наборы (для сейвов до 1.4.0 — false).
+    #[serde(default)]
+    pub kits: [bool; 4],
 }
 
 impl Default for Snapshot {
@@ -90,6 +93,7 @@ impl Default for Snapshot {
             boxes_read: 0,
             deaths: 0,
             next_building_id: 1000,
+            kits: [false; 4],
         }
     }
 }

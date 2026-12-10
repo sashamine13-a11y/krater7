@@ -132,11 +132,12 @@ pub const RECIPES: [Recipe; 10] = [
     },
 ];
 
-/// Определения построек (меню «B»).
-pub const BUILDS: [BuildDef; 4] = [
+/// Определения построек (меню «B»). У первых четырёх есть стартовые наборы
+/// (сложенные узлы у капсулы) — с набором постройка бесплатна.
+pub const BUILDS: [BuildDef; 5] = [
     BuildDef {
         kind: BuildingKind::Bench,
-        name: "Верстак",
+        name: "Верстак (изготовитель)",
         ins: &[(ItemKind::Scrap, 8), (ItemKind::Electronics, 2)],
         desc: "Открывает крафт тиров 2–3",
     },
@@ -151,6 +152,12 @@ pub const BUILDS: [BuildDef; 4] = [
         name: "Генератор O2",
         ins: &[(ItemKind::Scrap, 10), (ItemKind::IronOre, 6), (ItemKind::Electronics, 2)],
         desc: "Кислород и тепло в радиусе 13 м (нужно питание)",
+    },
+    BuildDef {
+        kind: BuildingKind::Battery,
+        name: "Аккумулятор",
+        ins: &[(ItemKind::Scrap, 8), (ItemKind::TitaniumOre, 6), (ItemKind::Electronics, 3)],
+        desc: "Ночной буфер 4 кВт: питание не гаснет после заката",
     },
     BuildDef {
         kind: BuildingKind::Synthesizer,

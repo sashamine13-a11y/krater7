@@ -173,6 +173,10 @@ pub struct Session {
     pub target_id: Option<u32>,
     pub wall_msg_cd: f32,
     pub shake: f32,
+    /// Взятые стартовые наборы: [верстак, генератор O2, солнечная панель, аккумулятор].
+    pub kits: [bool; 4],
+    /// Открыто окно настроек (вместо паузы).
+    pub settings_open: bool,
 }
 
 impl Session {
@@ -252,6 +256,8 @@ impl Session {
             target_id: None,
             wall_msg_cd: 0.0,
             shake: 0.0,
+            kits: [false; 4],
+            settings_open: false,
         };
         s.hazards.rng = rng::Rng::new(seed ^ 0x0D00_0000_0000_00F1);
         s
@@ -294,8 +300,8 @@ impl Session {
         let frac = (self.time_s / DAY_REAL).fract();
         let az = frac * std::f32::consts::TAU;
         let elev = if (6.0..19.0).contains(&h) {
-            // Солнце не опускается ниже 18°: без длинных рассветных теней через весь кратер.
-            ((h - 6.0) / 13.0 * std::f32::consts::PI).sin() * 52.0 + 18.0
+            // Солнце не опускается ниже 28°: без длинных теней и полос-артефактов на дне.
+            ((h - 6.0) / 13.0 * std::f32::consts::PI).sin() * 42.0 + 28.0
         } else {
             -35.0
         };
@@ -303,13 +309,13 @@ impl Session {
         V3::new(az.cos() * ce, se, az.sin() * ce).norm()
     }
 
-    /// Направление на планету Ардан: угловой диаметр 2·atan(7500/250000) ≈ 3.435°.
-    /// Планета всегда над горизонтом (19°..33°) — как 4546C в Subnautica:
-    /// медленно «дышит» по высоте, никогда не садится.
+    /// Направление на планету Ардан: огромный диск ≈48°, «висит» низко над
+    /// горизонтом — вид сбоку, как 4546C в Subnautica. Нижний край уходит за
+    /// горизонт: планета частично «села», но всегда видна.
     pub fn planet_dir(&self) -> V3 {
         let frac = (self.time_s / DAY_REAL).fract();
         let az = self.terrain.planet_az;
-        let elev_deg = 26.0 + 7.0 * (frac * std::f32::consts::TAU + 1.26).sin();
+        let elev_deg = 19.0 + 5.0 * (frac * std::f32::consts::TAU + 1.26).sin();
         let (se, ce) = (elev_deg.to_radians().sin(), elev_deg.to_radians().cos());
         V3::new(az.cos() * ce, se, az.sin() * ce).norm()
     }
@@ -618,6 +624,10 @@ impl Session {
         self.player.pos.y += self.player.vel.y * dt;
         self.player.pos.z += self.player.vel.z * dt;
 
+        // Коллизии: капсула, обломки и крупные камни — цилиндры
+        let cols = self.near_colliders();
+        self.push_out_colliders(&cols);
+
         // Граница зоны: стены слишком крутые, с них скатывает
         let np = V2 {
             x: self.player.pos.x,
@@ -642,7 +652,7 @@ impl Session {
             }
         }
 
-        let ground = self.terrain.height(self.player.pos.x, self.player.pos.z);
+        let ground = self.ground_height(&cols);
         if self.player.pos.y <= ground {
             self.player.pos.y = ground;
             if self.player.vel.y < 0.0 {
@@ -654,12 +664,86 @@ impl Session {
         }
     }
 
+    /// Цилиндрические коллайдеры рядом с игроком: капсула, обломки, крупные камни.
+    /// Возвращает (x, z, радиус, базовая высота, высота).
+    fn near_colliders(&self) -> Vec<(f32, f32, f32, f32, f32)> {
+        let mut out = Vec::new();
+        for o in &self.objects {
+            let (r, h) = match &o.kind {
+                ObjKind::Capsule => (2.7, 5.5),
+                ObjKind::Debris { .. } => {
+                    if o.looted {
+                        continue;
+                    }
+                    (0.9, 1.1)
+                }
+                ObjKind::Rock { size } => {
+                    // мелкие валуны обходим ногами без коллизии
+                    if *size < 4.5 {
+                        continue;
+                    }
+                    (size * 0.85, size * 1.05)
+                }
+                _ => continue,
+            };
+            if o.pos.dist(&self.player.pos.xz()) > r + 6.0 {
+                continue;
+            }
+            let base = self.terrain.height(o.pos.x, o.pos.z);
+            out.push((o.pos.x, o.pos.z, r, base, h));
+        }
+        out
+    }
+
+    /// Горизонтальное выталкивание игрока из цилиндров-коллайдеров.
+    fn push_out_colliders(&mut self, cols: &[(f32, f32, f32, f32, f32)]) {
+        for &(cx, cz, r, base, h) in cols {
+            let dx = self.player.pos.x - cx;
+            let dz = self.player.pos.z - cz;
+            let d2 = dx * dx + dz * dz;
+            let rr = r + 0.45;
+            if d2 >= rr * rr {
+                continue;
+            }
+            let top = base + h;
+            if self.player.pos.y >= top - 0.45 {
+                continue; // игрок выше объекта — не мешаем
+            }
+            let d = d2.sqrt().max(1e-4);
+            let push = rr - d;
+            self.player.pos.x += dx / d * push;
+            self.player.pos.z += dz / d * push;
+            let vr = self.player.vel.x * (dx / d) + self.player.vel.z * (dz / d);
+            if vr < 0.0 {
+                self.player.vel.x -= (dx / d) * vr;
+                self.player.vel.z -= (dz / d) * vr;
+            }
+        }
+    }
+
+    /// Опорная высота: рельеф или крыша коллайдера, если игрок стоит сверху.
+    fn ground_height(&self, cols: &[(f32, f32, f32, f32, f32)]) -> f32 {
+        let mut g = self.terrain.height(self.player.pos.x, self.player.pos.z);
+        for &(cx, cz, r, base, h) in cols {
+            let dx = self.player.pos.x - cx;
+            let dz = self.player.pos.z - cz;
+            if dx * dx + dz * dz < r * r * 0.81 {
+                let top = base + h;
+                if self.player.pos.y >= top - 0.45 && top > g {
+                    g = top;
+                }
+            }
+        }
+        g
+    }
+
     // ---------- Энергосеть и зоны ----------
 
     pub fn current_power(&self) -> Power {
         let mut solars = 0usize;
         let mut o2gens = 0usize;
         let mut synths = 0usize;
+        let mut batteries = 0usize;
         for obj in &self.objects {
             if !obj.is_building() || obj.hp <= 0.0 {
                 continue;
@@ -668,13 +752,17 @@ impl Session {
                 Some(BuildingKind::SolarPanel) => solars += 1,
                 Some(BuildingKind::O2Generator) => o2gens += 1,
                 Some(BuildingKind::Synthesizer) => synths += 1,
+                Some(BuildingKind::Battery) => batteries += 1,
                 _ => {}
             }
         }
         let sun = sun_factor(self.hour());
         let storm_f = if self.hazards.storm_active() { 0.25 } else { 1.0 };
         let panel_kw = 10.0 * if self.bonus_solar_plus { 1.25 } else { 1.0 };
-        let solar_kw = solars as f32 * panel_kw * sun * storm_f;
+        let mut solar_kw = solars as f32 * panel_kw * sun * storm_f;
+        // Аккумулятор: буфер, питающий сеть после заката (4 кВт на блок)
+        let reserve = batteries as f32 * 4.0 * (1.0 - sun);
+        solar_kw += reserve.min(16.0);
         let demand_o2 = o2gens as f32 * 3.0;
         let o2_on = if solar_kw + 0.001 >= demand_o2 {
             o2gens
@@ -867,6 +955,15 @@ impl Session {
                 } else {
                     info("Капсула «Феникс»: O2, тепло и зарядка от РИТЭГ".into())
                 }
+            }
+            ObjKind::Kit { slot } => {
+                let s = (*slot as usize).min(3);
+                let name = BUILDS
+                    .iter()
+                    .find(|d| d.kind.kit_slot() == Some(s))
+                    .map(|d| d.name)
+                    .unwrap_or("узел");
+                pr(format!("[E] Взять набор «{}» — установите через [B]", name))
             }
             ObjKind::Debris { item, count } => {
                 hold(format!("Разобрать обломки: {} ×{} [E зажать]", item.name_ru(), count), 0.6)
@@ -1176,6 +1273,21 @@ impl Session {
                     self.sleep_now();
                 }
             }
+            ObjKind::Kit { slot } => {
+                let s = (*slot as usize).min(3);
+                if let Some(i) = self.objects.iter().position(|o| o.id == id) {
+                    self.objects[i].looted = true;
+                }
+                self.kits[s] = true;
+                let name = BUILDS
+                    .iter()
+                    .find(|d| d.kind.kit_slot() == Some(s))
+                    .map(|d| d.name)
+                    .unwrap_or("узел");
+                self.events
+                    .push(SEvent::Toast(format!("Набор «{}» упакован. Меню [B] → выбрать → [E] на ровном месте.", name)));
+                self.events.push(SEvent::Sound(Snd::Pickup));
+            }
             ObjKind::Probe { lore } if !read => self.open_lore(lore, Some(id)),
             ObjKind::Satellite { variant, navblock } if !read => {
                 let _ = navblock;
@@ -1240,16 +1352,24 @@ impl Session {
 
     pub fn build_select(&mut self, idx: usize) {
         let Some(def) = BUILDS.get(idx) else { return };
-        let has_bench = self.has_building(BuildingKind::Bench);
-        if !build_unlocked(def.kind, has_bench) {
-            self.events
-                .push(SEvent::Toast("Сначала постройте верстак.".into()));
-            return;
-        }
-        if !self.inv.has_all(def.ins) {
-            self.events
-                .push(SEvent::Toast("Не хватает ресурсов для постройки.".into()));
-            return;
+        // Набор из капсулы: постройка бесплатна и без верстака
+        let kit = def.kind.kit_slot().map(|s| self.kits[s]).unwrap_or(false);
+        if !kit {
+            let has_bench = self.has_building(BuildingKind::Bench);
+            if !build_unlocked(def.kind, has_bench) {
+                self.events
+                    .push(SEvent::Toast("Сначала постройте верстак.".into()));
+                return;
+            }
+            if !self.inv.has_all(def.ins) {
+                self.events
+                    .push(SEvent::Toast("Не хватает ресурсов для постройки.".into()));
+                return;
+            }
+        } else {
+            self.events.push(SEvent::Toast(
+                "Установка набора: постройка бесплатна.".into(),
+            ));
         }
         self.build_open = false;
         self.build_mode = Some(def.kind);
@@ -1321,7 +1441,15 @@ impl Session {
             return;
         }
         let Some(def) = BUILDS.iter().find(|d| d.kind == kind) else { return };
-        if !self.inv.remove_all(def.ins) {
+        // Набор из капсулы: бесплатно, расходуем набор вместо ресурсов
+        let kit = def.kind.kit_slot().map(|s| self.kits[s]).unwrap_or(false);
+        if kit {
+            if let Some(ks) = def.kind.kit_slot() {
+                self.kits[ks] = false;
+            }
+            self.events
+                .push(SEvent::Toast("Стартовый набор установлен.".into()));
+        } else if !self.inv.remove_all(def.ins) {
             self.events
                 .push(SEvent::Toast("Не хватает ресурсов для постройки.".into()));
             self.build_mode = None;
@@ -1440,6 +1568,16 @@ impl Session {
         self.craft_open = false;
         self.build_open = false;
         self.pause_open = false;
+        self.settings_open = false;
+    }
+
+    /// Открыть настройки поверх паузы (кнопка в меню паузы).
+    pub fn open_settings(&mut self) {
+        self.pause_open = false;
+        self.inv_open = false;
+        self.craft_open = false;
+        self.build_open = false;
+        self.settings_open = true;
     }
 
     pub fn toggle_inventory(&mut self) {
@@ -1652,6 +1790,7 @@ impl Session {
             boxes_read: self.boxes_read,
             deaths: self.deaths,
             next_building_id: self.next_building_id,
+            kits: self.kits,
         };
         serde_json::to_string(&snap).map_err(|e| format!("Сбой сериализации: {e}"))
     }
@@ -1661,6 +1800,8 @@ impl Session {
         let snap: Snapshot =
             serde_json::from_str(json).map_err(|e| format!("Сбой разбора сейва: {e}"))?;
         let mut s = Session::new(snap.seed);
+        // Взятые наборы из сейва
+        s.kits = snap.kits;
         // Перезаписываем объекты сохранённым состоянием
         for os in &snap.objs {
             if let Some(o) = s.objects.iter_mut().find(|o| o.id == os.id) {

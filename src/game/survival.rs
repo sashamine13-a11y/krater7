@@ -9,7 +9,7 @@ pub const DAY_REAL: f32 = 840.0;
 pub const SEC_PER_HOUR: f32 = DAY_REAL / 24.0;
 
 /// Гравитация спутника, м/с².
-pub const G: f32 = 1.62;
+pub const G: f32 = 2.75;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Stats {

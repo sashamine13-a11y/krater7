@@ -7,7 +7,7 @@ use std::f32::consts::TAU;
 use super::items::ItemKind;
 use super::rng::{smooth, vnoise, Rng, V2};
 
-pub const GRAVITY: f32 = 1.62; // м/с² — гравитация спутника (как у Луны)
+pub const GRAVITY: f32 = 2.75; // м/с² — повышенная гравитация (+70% к лунной 1.62)
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Depress {
@@ -25,7 +25,8 @@ pub struct Mound {
     pub h: f32,
 }
 
-/// Аналитический рельеф: чаша кратера + шум дна + мелкие кратеры + валы.
+/// Аналитический рельеф: чаша кратера + глобальная кривизна + шум дна +
+/// мелкие кратеры + валы + локально ровная посадочная зона.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Terrain {
     pub seed: u64,
@@ -35,6 +36,9 @@ pub struct Terrain {
     pub craters: Vec<Depress>,
     pub mounds: Vec<Mound>,
     pub planet_az: f32, // азимут планеты в небе (рад)
+    pub flat_x: f32,    // центр ровной посадочной зоны
+    pub flat_z: f32,
+    pub flat_r: f32,    // радиус зоны: внутри шум гаснет почти до нуля
 }
 
 impl Terrain {
@@ -44,18 +48,18 @@ impl Terrain {
         let wall_w = r.range(480.0, 560.0);
         let rim_h = r.range(390.0, 450.0);
         let mut craters = Vec::new();
-        for _ in 0..6 {
+        for _ in 0..12 {
             let ang = r.range(0.0, TAU);
             let dist = r.range(280.0, floor_r - 420.0);
             craters.push(Depress {
                 x: ang.cos() * dist,
                 z: ang.sin() * dist,
-                r: r.range(32.0, 78.0),
-                d: r.range(6.0, 15.0),
+                r: r.range(24.0, 70.0),
+                d: r.range(4.0, 12.0),
             });
         }
         let mut mounds = Vec::new();
-        for _ in 0..5 {
+        for _ in 0..7 {
             let ang = r.range(0.0, TAU);
             let dist = r.range(320.0, floor_r - 450.0);
             mounds.push(Mound {
@@ -65,6 +69,9 @@ impl Terrain {
                 h: r.range(8.0, 22.0),
             });
         }
+        // Ровная посадочная зона: определяем до объектов — капсула сядет здесь
+        let fa = r.range(0.0, TAU);
+        let fd = r.range(320.0, (floor_r - 520.0).max(340.0));
         Terrain {
             seed,
             floor_r,
@@ -73,6 +80,9 @@ impl Terrain {
             craters,
             mounds,
             planet_az: r.range(0.0, TAU),
+            flat_x: fa.cos() * fd,
+            flat_z: fa.sin() * fd,
+            flat_r: r.range(230.0, 320.0),
         }
     }
 
@@ -89,11 +99,19 @@ impl Terrain {
                 h += (rad - self.floor_r - self.wall_w) * 0.03;
             }
         }
-        // Шум дна затухает у подножия стен
+        // Глобальная кривизна: крупные пологие волны рельефа (как у реальных
+        // спутников), действуют только внутри чаши и гаснут у подножия стен
+        let und = 22.0 * (x * 0.0021 + 1.7).sin() * (z * 0.0016 + 0.6).cos()
+            + 12.0 * (x * 0.0009 - 0.4).cos() * (z * 0.0011 + 2.1).sin();
         let fade = 1.0 - smooth((rad - (self.floor_r - 350.0)) / 350.0);
         if fade > 0.001 {
+            // Ровная посадочная зона: шум и волны внутри почти нулевые
+            let df = ((x - self.flat_x).powi(2) + (z - self.flat_z).powi(2)).sqrt();
+            let flat = smooth((df - self.flat_r * 0.55) / (self.flat_r * 0.9));
+            let damp = 0.10 + 0.90 * flat;
             let n = self.fbm(x, z);
-            h += n * 4.6 * fade;
+            h += n * 4.6 * fade * damp;
+            h += und * fade * (0.15 + 0.85 * flat);
         }
         // Мелкие кратеры с валиком
         for c in &self.craters {
@@ -160,10 +178,11 @@ pub enum MineralType {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BuildingKind {
-    Bench,       // верстак
+    Bench,       // верстак (изготовитель)
     SolarPanel,  // солнечная панель
     O2Generator, // генератор кислорода
     Synthesizer, // синтезатор
+    Battery,     // аккумулятор: ночной буфер энергии
 }
 
 impl BuildingKind {
@@ -173,6 +192,7 @@ impl BuildingKind {
             BuildingKind::SolarPanel => "Солнечная панель",
             BuildingKind::O2Generator => "Генератор O2",
             BuildingKind::Synthesizer => "Синтезатор",
+            BuildingKind::Battery => "Аккумулятор",
         }
     }
     /// Радиус действия (тепло/O2) для генератора; 0 у прочих.
@@ -181,6 +201,16 @@ impl BuildingKind {
             BuildingKind::O2Generator => 13.0,
             BuildingKind::Bench => 9.0, // капсульное тепло нет; верстак — просто радиус меню
             _ => 0.0,
+        }
+    }
+    /// Слот стартового набора: 0=Верстак, 1=Генератор O2, 2=Солнечная панель, 3=Аккумулятор.
+    pub fn kit_slot(&self) -> Option<usize> {
+        match self {
+            BuildingKind::Bench => Some(0),
+            BuildingKind::O2Generator => Some(1),
+            BuildingKind::SolarPanel => Some(2),
+            BuildingKind::Battery => Some(3),
+            BuildingKind::Synthesizer => None,
         }
     }
 }
@@ -198,6 +228,9 @@ pub enum ObjKind {
     Mineral { m: MineralType },
     Rock { size: f32 },
     Building { b: BuildingKind },
+    /// Стартовый набор в сложенном виде у грузового отсека капсулы:
+    /// взять [E] → установить через меню строительства [B].
+    Kit { slot: u8 },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -238,6 +271,7 @@ impl WorldObj {
             ObjKind::Mineral { .. } => 4.0,
             ObjKind::Rock { size } => size * 1.2,
             ObjKind::Building { .. } => 2.5,
+            ObjKind::Kit { .. } => 6.0,
         }
     }
 }
@@ -310,11 +344,25 @@ pub fn generate(seed: u64) -> GeneratedWorld {
     let mut next_id = 1u32;
     let mut taken: Vec<(V2, f32)> = Vec::new();
 
-    // 1) Капсула «Феникс» — точка спавна и убежище
-    let capsule = try_place(&mut rng, &terrain, &taken, 80.0, 260.0, 25.0, 0.18)
-        .unwrap_or(V2 { x: 120.0, z: 40.0 });
+    // 1) Капсула «Феникс» — садится в ровной посадочной зоне (п.11: участок без шума)
+    let capsule_rot = rng.range(0.0, TAU);
+    let capsule = V2 {
+        x: terrain.flat_x + capsule_rot.cos() * 14.0,
+        z: terrain.flat_z + capsule_rot.sin() * 14.0,
+    };
     taken.push((capsule, 25.0));
-    push_obj(&mut objs, &mut next_id, ObjKind::Capsule, capsule, rng.range(0.0, TAU), 0.0);
+    push_obj(&mut objs, &mut next_id, ObjKind::Capsule, capsule, capsule_rot, 0.0);
+
+    // 1a) Стартовые наборы в сложенном виде — на палете у грузового отсека капсулы
+    for slot in 0..4u8 {
+        let ang = capsule_rot + std::f32::consts::PI + (slot as f32 - 1.5) * 0.42;
+        let p = V2 {
+            x: capsule.x + ang.cos() * 4.2,
+            z: capsule.z + ang.sin() * 4.2,
+        };
+        taken.push((p, 2.5));
+        push_obj(&mut objs, &mut next_id, ObjKind::Kit { slot }, p, ang + std::f32::consts::PI, 0.0);
+    }
 
     // 2) Стартовые обломки рядом с капсулой (гарант онбординга)
     let starter: [(ItemKind, u16); 7] = [
@@ -521,30 +569,37 @@ pub fn generate(seed: u64) -> GeneratedWorld {
         );
     }
 
-    // 8) Валуны (декор)
+    // 8) Валуны, крупные камни и монолитные скалы (декор)
     let mut rocks = 0;
     let r_max_wall = terrain.floor_r + terrain.wall_w * 0.85;
-    while rocks < 90 {
-        let ang = rng.range(0.0, TAU);
-        let dist = rng.range(120.0, r_max_wall);
-        let p = V2 {
-            x: ang.cos() * dist,
-            z: ang.sin() * dist,
-        };
-        if terrain.slope(p.x, p.z) > 0.95 {
-            continue;
+    let mut spawn_rock = |size_lo: f32, size_hi: f32, n: usize| -> usize {
+        let mut placed = 0;
+        while placed < n {
+            let ang = rng.range(0.0, TAU);
+            let dist = rng.range(120.0, r_max_wall);
+            let p = V2 {
+                x: ang.cos() * dist,
+                z: ang.sin() * dist,
+            };
+            if terrain.slope(p.x, p.z) > 0.95 {
+                continue;
+            }
+            let size = rng.range(size_lo, size_hi);
+            push_obj(
+                &mut objs,
+                &mut next_id,
+                ObjKind::Rock { size },
+                p,
+                rng.range(0.0, TAU),
+                size,
+            );
+            placed += 1;
         }
-        let size = rng.range(1.2, 4.5);
-        push_obj(
-            &mut objs,
-            &mut next_id,
-            ObjKind::Rock { size },
-            p,
-            rng.range(0.0, TAU),
-            size,
-        );
-        rocks += 1;
-    }
+        placed
+    };
+    rocks += spawn_rock(1.2, 3.8, 80); // средние и мелкие валуны
+    rocks += spawn_rock(5.0, 8.5, 12); // большие камни
+    rocks += spawn_rock(9.0, 14.0, 6); // монолитные скалы
 
     GeneratedWorld { terrain, objects: objs }
 }

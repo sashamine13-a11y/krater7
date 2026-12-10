@@ -1,22 +1,26 @@
-//! Небо: планета «Ардан» в точном угловом размере, солнце, звёзды, свет и туман.
+//! Небо: планета «Ардан» в субнаутическом масштабе, градиентный купол,
+//! солнце, звёзды, свет и туман.
 //!
-//! Планета: реальный сфера-меш радиусом R = D·tan(θ/2) на дистанции D = 30 км,
-//! θ = 2·atan(7500/250000) = 3.435° — как 15 000 км на дистанции 250 000 км.
-//! Освещение направленным светом даёт естественный терминатор.
+//! Планета в 15 раз крупнее реального углового размера (кинематографический
+//! вид «как 4546C в Subnautica»): R = 13 504 м на D = 30 км → ≈48°.
+//! Освещение направленным светом даёт естественный терминатор, эмиссия —
+//! видимость ночью. Купол — вертикальный градиент (небо не «чёрная дыра»).
 
-use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::pbr::{DirectionalLightShadowMap, DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology, SphereKind, VertexAttributeValues};
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::game::survival::sun_factor;
+use crate::view::settings::Settings;
 use crate::view::Game;
 
 /// Дистанция до небесных объектов (м) — численно безопасная замена 250 000 км.
 const SKY_DIST: f32 = 30_000.0;
-/// Радиус планеты: D·tan(θ/2), θ = 2·atan(7500/250000) ≈ 3.435° → ≈900 м.
-pub const PLANET_RADIUS: f32 = 900.27;
+/// Радиус планеты: в 15 раз крупнее реальной пропорции (900 м) — ≈48° на 30 км,
+/// нижний край уходит за горизонт — планета «висит» над валом, как в Subnautica.
+pub const PLANET_RADIUS: f32 = 13_504.0;
 const STAR_DIST: f32 = 45_000.0;
 
 fn rng_next(state: &mut u64) -> u64 {
@@ -30,43 +34,41 @@ fn rnd01(state: &mut u64) -> f32 {
     (rng_next(state) >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// Текстура планеты: красные полосы, шум, полярные шапки.
+/// Текстура планеты: плавные красные полосы, вихревые завихрения, шапки.
 fn planet_texture() -> Image {
-    let w = 512usize;
-    let h = 256usize;
+    let w = 1024usize;
+    let h = 512usize;
     let mut data = Vec::with_capacity(w * h * 4);
     let mut st: u64 = 0xA11CE_5EED;
-    // полосы: базовый тон меняется по широте
-    let bands: [f32; 5] = [0.0, 0.22, 0.45, 0.68, 0.9];
+    // полосы: базовый тон меняется по широте (плавные переходы)
     let band_tone: [[f32; 3]; 5] = [
-        [0.62, 0.30, 0.16],
-        [0.72, 0.38, 0.18],
-        [0.55, 0.25, 0.14],
-        [0.75, 0.42, 0.22],
         [0.58, 0.28, 0.15],
+        [0.72, 0.38, 0.18],
+        [0.53, 0.24, 0.13],
+        [0.76, 0.44, 0.23],
+        [0.60, 0.29, 0.15],
     ];
     for y in 0..h {
         let v = y as f32 / h as f32;
         for x in 0..w {
             let u = x as f32 / w as f32;
-            // выбор полосы по широте с шумным смещением
-            let wob = (v * 22.0).sin() * 0.015 + rnd01(&mut st) * 0.01;
-            let mut tone = band_tone[4];
-            for (i, b) in bands.iter().enumerate() {
-                if v + wob < *b + 0.12 {
-                    tone = band_tone[i];
-                    break;
-                }
-            }
-            // пятна/шум яркости
-            let n = rnd01(&mut st);
-            let m = 0.9 + 0.2 * n + 0.06 * (u * 40.0).sin();
+            // плавный выбор полосы: интерполяция между тонами по широте
+            let wob = (v * 18.0 + (u * 6.0 + v * 3.0).sin() * 0.8).sin() * 0.02;
+            let pos = ((v + wob) * 4.999).clamp(0.0, 4.99);
+            let i0 = pos as usize;
+            let f = pos - i0 as f32;
+            let t0 = band_tone[i0.min(4)];
+            let t1 = band_tone[(i0 + 1).min(4)];
+            let m0 = 0.9 + 0.16 * rnd01(&mut st) + 0.05 * (u * 34.0 + v * 9.0).sin();
+            let r = (t0[0] * (1.0 - f) + t1[0] * f) * m0;
+            let g = (t0[1] * (1.0 - f) + t1[1] * f) * m0;
+            let b = (t0[2] * (1.0 - f) + t1[2] * f) * m0;
             // полярные шапки (светлые)
-            let cap = ((v - 0.5).abs() - 0.42).max(0.0) * 12.0;
-            let cap_f = (cap).min(1.0);
-            let r = (tone[0] * m + cap_f * 0.3).min(1.0);
-            let g = (tone[1] * m + cap_f * 0.28).min(1.0);
-            let b = (tone[2] * m + cap_f * 0.25).min(1.0);
+            let cap = ((v - 0.5).abs() - 0.44).max(0.0) * 14.0;
+            let cap_f = cap.min(1.0);
+            let r = (r + cap_f * 0.32).min(1.0);
+            let g = (g + cap_f * 0.3).min(1.0);
+            let b = (b + cap_f * 0.27).min(1.0);
             data.extend_from_slice(&[(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, 255]);
         }
     }
@@ -81,6 +83,39 @@ fn planet_texture() -> Image {
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     )
+}
+
+/// Градиентная текстура купола 1×256: от зенита (тёмно-синий) к горизонту
+/// (пыльная дымка) — небо перестаёт быть «чёрной дырой» при взгляде вверх.
+fn sky_dome_texture() -> Image {
+    let w = 1usize;
+    let h = 256usize;
+    let mut data = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let v = y as f32 / (h - 1) as f32; // 0 = верх купола (зенит), 1 = низ (горизонт)
+        let t = smoothstep(v);
+        // зенит (20,24,38)/255 → горизонт (150,158,172)/255, лёгкий тёплый оттенок у горизонта
+        let r = (0.055 + t * 0.50).clamp(0.0, 1.0);
+        let g = (0.062 + t * 0.50).clamp(0.0, 1.0);
+        let b = (0.085 + t * 0.48).clamp(0.0, 1.0);
+        data.extend_from_slice(&[(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, 255]);
+    }
+    Image::new(
+        Extent3d {
+            width: w as u32,
+            height: h as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Меш звёздного неба: маленькие сферки-звёзды на большой сфере, объединённые
@@ -170,22 +205,31 @@ pub struct SkyRefs {
     pub sun: Entity,
     pub glow: Entity,
     pub stars: Entity,
+    /// Градиентный купол неба (фон за звёздами).
+    pub sky_bg: Entity,
+    pub sky_bg_mat: Handle<StandardMaterial>,
     pub light: Entity,
     /// Отражённый от реголита свет с противоположной от солнца стороны
     /// (заливает теневую сторону вала читаемым серым, теней не отбрасывает).
     pub fill: Entity,
 }
 
-pub fn sky_setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+pub fn sky_setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    settings: Res<Settings>,
+) {
     let planet_tex = images.add(planet_texture());
 
-    // Планета: гладкая сфера 96×48 сегментов (без гранёного силуэта и стянутых полюсов)
+    // Планета: гладкая сфера 128×64 сегментов — при угловом размере ≈48° силуэт ровный
     let planet_mesh = meshes.add(
         Sphere::new(PLANET_RADIUS)
             .mesh()
             .kind(SphereKind::Uv {
-                sectors: 96,
-                stacks: 48,
+                sectors: 128,
+                stacks: 64,
             })
             .build(),
     );
@@ -195,8 +239,8 @@ pub fn sky_setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut i
         perceptual_roughness: 1.0,
         metallic: 0.0,
         fog_enabled: false,
-        // слабое собственное свечение: планета различима и ночью
-        emissive: LinearRgba::rgb(0.16, 0.14, 0.13),
+        // заметное собственное свечение: планета видна в любой фазе и ночью
+        emissive: LinearRgba::rgb(0.52, 0.46, 0.42),
         emissive_texture: Some(planet_tex),
         ..default()
     });
@@ -205,6 +249,25 @@ pub fn sky_setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut i
             Mesh3d(planet_mesh),
             MeshMaterial3d(planet_mat),
             Transform::from_translation(Vec3::new(0.0, 20000.0, -SKY_DIST)),
+        ))
+        .id();
+
+    // Купол неба: большая сфера изнутри с вертикальным градиентом
+    let bg_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(images.add(sky_dome_texture())),
+        unlit: true,
+        cull_mode: None,
+        fog_enabled: false,
+        ..default()
+    });
+    let sky_bg = commands
+        .spawn((
+            Mesh3d(meshes.add(
+                Sphere::new(48_000.0).mesh().kind(SphereKind::Uv { sectors: 48, stacks: 24 }).build(),
+            )),
+            MeshMaterial3d(bg_mat.clone()),
+            Transform::IDENTITY,
         ))
         .id();
 
@@ -245,11 +308,14 @@ pub fn sky_setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut i
         .spawn((Mesh3d(star_mesh), MeshMaterial3d(star_mat), Transform::IDENTITY))
         .id();
 
+    // Смягчаем артефакты теней (полосы/кляксы на низком солнце)
     let light = commands
         .spawn((
             DirectionalLight {
-                shadows_enabled: true,
+                shadows_enabled: settings.shadows > 0,
                 illuminance: 11000.0,
+                shadow_depth_bias: 0.02,
+                shadow_normal_bias: 1.4,
                 ..default()
             },
             Transform::IDENTITY,
@@ -278,9 +344,31 @@ pub fn sky_setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut i
         sun,
         glow,
         stars,
+        sky_bg,
+        sky_bg_mat: bg_mat,
         light,
         fill,
     });
+}
+
+/// Применение настроек теней на лету: размер карты и вкл/выкл.
+pub fn settings_apply(
+    settings: Res<Settings>,
+    sky: Res<SkyRefs>,
+    mut shadow_map: ResMut<DirectionalLightShadowMap>,
+    mut light_q: Query<&mut DirectionalLight>,
+) {
+    if !settings.is_changed() {
+        return;
+    }
+    let size = if settings.shadows == 0 { 1024 } else { settings.shadows };
+    if shadow_map.size != size {
+        shadow_map.size = size;
+    }
+    if let Ok(mut dl) = light_q.get_mut(sky.light) {
+        dl.shadows_enabled = settings.shadows > 0;
+    }
+    settings.save();
 }
 
 /// Обновление неба каждый кадр: позиции объектов, свет, туман, окружение.
@@ -291,6 +379,7 @@ pub fn sky_update(
     mut fog_q: Query<&mut DistanceFog>,
     mut ambient: ResMut<AmbientLight>,
     mut light_q: Query<&mut DirectionalLight>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     let cam = game.eye_pos_vec3();
     let sf = sun_factor(game.0.hour());
@@ -314,6 +403,14 @@ pub fn sky_update(
     // Звёзды следуют за камерой
     if let Ok(mut t) = q.get_mut(sky.stars) {
         t.translation = cam;
+    }
+    // Купол неба следует за камерой; ночью градиент темнее (день → глубже синий)
+    if let Ok(mut t) = q.get_mut(sky.sky_bg) {
+        t.translation = cam;
+    }
+    if let Some(m) = mats.get_mut(&sky.sky_bg_mat) {
+        let k = 0.30 + 0.75 * sf;
+        m.base_color = Color::srgb(k, k * 1.02, k * 1.1);
     }
 
     // Направленный свет: от солнца на сцену
