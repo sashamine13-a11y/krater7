@@ -1,6 +1,6 @@
 [package]
 name = "krater7"
-version = "1.8.0"
+version = "1.9.0"
 edition = "2021"
 rust-version = "1.85"
 description = "КРАТЕР-7: выживание на спутнике красной планеты (Rust/Bevy, 3D от первого лица)"
@@ -45,3 +45,7 @@ strip = "debuginfo"
 [profile.test]
 opt-level = 1
 debug = 0
+
+[[bin]]
+name = "fogtest"
+required-features = ["view"]

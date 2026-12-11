@@ -157,10 +157,12 @@ fn spawn_camera(mut commands: Commands) {
             ..default()
         }),
         DistanceFog {
-            // Небольшая дымка: светлый серо-голубой туман (атмосферная
-            // перспектива); далёкие склоны белеют, близкие почти чистые
-            color: Color::srgb(0.45, 0.47, 0.53),
-            falloff: bevy::pbr::FogFalloff::Exponential { density: 0.00085 },
+            // Густой туман выживания: видимость ~25 м. Земля растворяется
+            // в светло-серо-голубой мгле; небо, звёзды и планета не
+            // затуманиваются (fog_enabled: false в sky.rs). Alpha 0.93 —
+            // сквозь мглу едва проступает силуэт вала кратера.
+            color: Color::srgba(0.45, 0.47, 0.53, 0.93),
+            falloff: bevy::pbr::FogFalloff::Linear { start: 3.0, end: 27.0 },
             ..Default::default()
         },
         Transform::from_xyz(100.0, 20.0, 100.0),
