@@ -1,7 +1,10 @@
 //! Визуальный слой Bevy: связывает ядро Session с 3D-миром и UI.
 
+pub mod ai;
 pub mod player;
+pub mod poi;
 pub mod props;
+pub mod visor;
 pub mod sfx;
 pub mod settings;
 pub mod sky;
@@ -157,10 +160,10 @@ fn spawn_camera(mut commands: Commands) {
             ..default()
         }),
         DistanceFog {
-            // Небольшая дымка: светлый серо-голубой туман (атмосферная
-            // перспектива); далёкие склоны белеют, близкие почти чистые
-            color: Color::srgb(0.45, 0.47, 0.53),
-            falloff: bevy::pbr::FogFalloff::Exponential { density: 0.00085 },
+            // Безвоздушный спутник: туман только в пылевую бурю — параметры
+            // ведёт sky_update (штиль: density 0, буря: 0.05 коричневый).
+            color: Color::srgb(0.42, 0.33, 0.26),
+            falloff: bevy::pbr::FogFalloff::Exponential { density: 0.0 },
             ..Default::default()
         },
         Transform::from_xyz(100.0, 20.0, 100.0),
@@ -181,6 +184,9 @@ impl Plugin for GameViewPlugin {
             .init_resource::<props::EffectSpawnQueue>()
             .init_resource::<props::Effects>()
             .init_resource::<ui::OverlayState>()
+            .init_resource::<ai::AiState>()
+            .init_resource::<poi::PoiState>()
+            .init_resource::<sfx::StormVol>()
             .add_systems(Startup, setup_fonts)
             .add_systems(Startup, ui::hud_setup.after(setup_fonts))
             .add_systems(
@@ -189,8 +195,11 @@ impl Plugin for GameViewPlugin {
                     props::build_meshlib,
                     props::build_matlib,
                     sfx::build_sfxlib,
+                    sfx::sfx_loops_setup,
                     spawn_camera,
                     sky::sky_setup,
+                    visor::visor_setup.before(ui::hud_setup),
+                    poi::poi_world_setup.after(props::build_matlib),
                 ),
             )
             .add_systems(
@@ -200,7 +209,16 @@ impl Plugin for GameViewPlugin {
                     player::camera_update.after(player::input_and_tick),
                     sky::settings_apply,
                     sky::sky_update.after(player::input_and_tick),
+                    sky::sky_meteors.after(sky::sky_update),
                     sky::sky_visibility.after(player::input_and_tick),
+                    visor::visor_update.after(ui::hud_update),
+                    poi::poi_update
+                        .after(player::input_and_tick)
+                        .before(ai::ai_think),
+                    poi::gait_update.after(player::input_and_tick),
+                    ai::ai_think.after(player::input_and_tick),
+                    ai::ai_update.after(ai::ai_think),
+                    sfx::ambient_audio.after(player::input_and_tick),
                     props::world_sync.after(player::input_and_tick),
                     props::ghost_update.after(player::input_and_tick),
                     props::effects_update.after(player::input_and_tick),

@@ -49,6 +49,10 @@ pub struct Crosshair;
 pub struct StormOverlay;
 #[derive(Component)]
 pub struct DamageOverlay;
+#[derive(Component)]
+pub struct AiPanel;
+#[derive(Component)]
+pub struct AiText;
 
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum UiAction {
@@ -92,6 +96,7 @@ pub struct UiRefs {
     pub crosshair: Entity,
     pub storm: Entity,
     pub damage: Entity,
+    pub ai_text: Entity,
 }
 
 /// Текущий оверлей.
@@ -380,6 +385,36 @@ pub fn hud_setup(mut commands: Commands, fonts: Res<FontHandles>) {
             }
         });
 
+    // Панель ЭХО-7: реплики встроенного ИИ скафандра (печатная машинка)
+    let mut ai_text = Entity::PLACEHOLDER;
+    let _ai_panel = commands
+        .spawn((
+            AiPanel,
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(16.0),
+                bottom: Val::Px(24.0),
+                width: Val::Px(430.0),
+                flex_direction: bevy::ui::FlexDirection::Column,
+                padding: UiRect::all(Val::Px(10.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.015, 0.05, 0.06, 0.62)),
+            BorderRadius::all(Val::Px(9.0)),
+            Visibility::Hidden,
+        ))
+        .with_children(|p| {
+            p.spawn(text_bundle(
+                &fb,
+                "ЭХО-7 ▸ ИИ СКАФАНДРА",
+                13.0,
+                Color::srgb(0.35, 0.95, 0.85),
+                JustifyText::Left,
+            ));
+            ai_text = spawn_text(p, &f, "", 17.0, Color::srgb(0.85, 0.97, 0.95), AiText);
+        })
+        .id();
+
     let prompt = commands
         .spawn((
             Node {
@@ -473,6 +508,7 @@ pub fn hud_setup(mut commands: Commands, fonts: Res<FontHandles>) {
         crosshair,
         storm,
         damage,
+        ai_text,
     });
 }
 
@@ -487,6 +523,7 @@ pub fn hud_update(
     mut q_vis: Query<&mut Visibility>,
     mut q_color: Query<&mut BackgroundColor>,
     time: Res<Time>,
+    poi: Res<crate::view::poi::PoiState>,
 ) {
     let g = &game.0;
     let dt = time.delta_secs();
@@ -546,6 +583,7 @@ pub fn hud_update(
             let d = pp.dist(&m.pos) as u32;
             s.push_str(&format!("◆ {} — {} м\n", m.label, d));
         }
+        s.push_str(&crate::view::poi::marker_lines(g, &poi));
         set_text(&mut t, &s);
     }
 

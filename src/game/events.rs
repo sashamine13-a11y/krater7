@@ -14,6 +14,10 @@ pub enum Snd {
     Read,
     Launch,
     Refill,
+    /// Радио-позывной ЭХО-7 (шум + бип).
+    Radio,
+    /// Шаг по реголиту (тихий глухой стук).
+    Foot,
 }
 
 #[derive(Clone, Debug)]

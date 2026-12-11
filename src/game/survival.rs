@@ -60,6 +60,19 @@ pub fn sun_factor(h: f32) -> f32 {
     }
 }
 
+/// Затмение: Ардан закрывает солнце каждый день в окне 12:30–14:00
+/// (центр ~13:15). Возвращает множитель солнечного потока 0.05..1.0 —
+/// плавный вход/выход, чтобы свет и панели гасли/возвращались мягко.
+pub fn eclipse_factor(h: f32) -> f32 {
+    let c = (h - 13.25) / 0.75;
+    if c.abs() < 1.0 {
+        let x = c.abs();
+        0.05 + 0.95 * x * x
+    } else {
+        1.0
+    }
+}
+
 /// Один шаг выживания. dt_min — минуты реального времени.
 /// Возвращает false, если игрок погиб.
 #[allow(clippy::too_many_arguments)]
@@ -163,5 +176,14 @@ mod tests {
         assert!((s.o2 - 100.0).abs() < 0.1);
         assert!(s.battery > 50.0, "зарядка у капсулы: {}", s.battery);
         assert!(s.hp > 60.0, "регенерация в тепле: {}", s.hp);
+    }
+
+    #[test]
+    fn test_eclipse_window() {
+        assert!((eclipse_factor(11.0) - 1.0).abs() < 1e-6, "вне окна — полная мощность");
+        assert!(eclipse_factor(13.25) < 0.06, "центр затмения темно: {}", eclipse_factor(13.25));
+        assert!(eclipse_factor(13.0) < 0.3, "начало затмения: {}", eclipse_factor(13.0));
+        assert!(eclipse_factor(13.9) > 0.5, "выход из затмения: {}", eclipse_factor(13.9));
+        assert!((eclipse_factor(14.5) - 1.0).abs() < 1e-6, "затмение закончилось");
     }
 }

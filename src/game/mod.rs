@@ -21,7 +21,7 @@ use lore::{bonus_toast, Bonus, LORE};
 use rng::{V2, V3};
 use rocket::{Ship, FUEL_NEEDED, HULL_NEEDED};
 use save::Snapshot;
-use survival::{sun_factor, temp_at_hour, tick_stats, Stats, Zones, DAY_REAL, G, SEC_PER_HOUR};
+use survival::{eclipse_factor, sun_factor, temp_at_hour, tick_stats, Stats, Zones, DAY_REAL, G, SEC_PER_HOUR};
 
 /// Длина интро-ролика (с реального времени).
 pub const INTRO_LEN: f32 = 22.0;
@@ -767,7 +767,8 @@ impl Session {
                 _ => {}
             }
         }
-        let sun = sun_factor(self.hour());
+        // Затмение Ардана: солнечный поток падает до ~5% в центре окна
+        let sun = sun_factor(self.hour()) * eclipse_factor(self.hour());
         let storm_f = if self.hazards.storm_active() { 0.25 } else { 1.0 };
         let panel_kw = 10.0 * if self.bonus_solar_plus { 1.25 } else { 1.0 };
         let mut solar_kw = solars as f32 * panel_kw * sun * storm_f;
