@@ -157,12 +157,14 @@ fn spawn_camera(mut commands: Commands) {
             ..default()
         }),
         DistanceFog {
-            // Густой туман выживания: видимость ~25 м. Земля растворяется
-            // в светло-серо-голубой мгле; небо, звёзды и планета не
-            // затуманиваются (fog_enabled: false в sky.rs). Alpha 0.93 —
-            // сквозь мглу едва проступает силуэт вала кратера.
-            color: Color::srgba(0.45, 0.47, 0.53, 0.93),
-            falloff: bevy::pbr::FogFalloff::Linear { start: 3.0, end: 27.0 },
+            // Густой туман выживания: видимость ~15 м, мягкий старт от
+            // камеры. Небо, звёзды и планета не затуманиваются
+            // (fog_enabled: false в sky.rs). Фактические параметры ведёт
+            // sky_update (ночь/буря/подсветка к солнцу) — здесь стартовые.
+            color: Color::srgba(0.42, 0.44, 0.50, 0.96),
+            directional_light_color: Color::srgba(0.55, 0.52, 0.48, 0.50),
+            directional_light_exponent: 6.0,
+            falloff: bevy::pbr::FogFalloff::Linear { start: 1.5, end: 16.5 },
             ..Default::default()
         },
         Transform::from_xyz(100.0, 20.0, 100.0),
