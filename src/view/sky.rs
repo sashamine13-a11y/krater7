@@ -450,49 +450,22 @@ pub fn sky_update(
     // Окружение: отражённый от реголита свет, ночь заметно темнее
     ambient.brightness = 60.0 + 240.0 * sf;
 
-    // Туман: постоянная густая мгла — видимость ~15 м (Linear 1.5..16.5 м,
-    // мягкий старт прямо от камеры, плотный к 16 м); в пылевую бурю —
-    // коричневая пылевая мгла с видимостью ~7 м.
-    // Реалистичность: мгла освещена солнцем — к ночи темнеет (0.2..1.0 от
-    // дневного), а по направлению на солнце светится за счёт forward
-    // scattering (directional_light_color: тёплый отсвет, exponent 6 —
-    // узкий конус вокруг солнца).
+    // Туман только в пылевую бурю: Селена-4 безвоздушна — постоянной мглы
+    // нет, видимость открыта до горизонта (density 0.0 = чистый воздух).
     let storm = game.0.hazards.storm_active();
-    let night = 0.2 + 0.8 * sf;
-    let tc = if storm {
-        Color::srgba(0.44 * night, 0.34 * night, 0.26 * night, 0.98)
-    } else {
-        Color::srgba(0.42 * night, 0.44 * night, 0.50 * night, 0.96)
-    };
-    // Подсветка мглы к солнцу (тёплый пыльный отсвет)
-    let tsc = Color::srgba(0.55 * night, 0.52 * night, 0.48 * night, 0.50);
-    let (ts, te, texp): (f32, f32, f32) = if storm {
-        (0.5, 7.5, 6.0)
-    } else {
-        (1.5, 16.5, 6.0)
-    };
+    let target_density = if storm { 0.05 } else { 0.0 };
     if let Ok(mut fog) = fog_q.single_mut() {
-        let f = 0.06; // плавный переход между режимами (~1 с)
-        let lerp_ch = |c: Color, t: Color| -> Color {
-            let cur = c.to_srgba();
-            let tgt = t.to_srgba();
-            Color::srgba(
-                cur.red + (tgt.red - cur.red) * f,
-                cur.green + (tgt.green - cur.green) * f,
-                cur.blue + (tgt.blue - cur.blue) * f,
-                cur.alpha + (tgt.alpha - cur.alpha) * f,
-            )
+        let cur = match fog.falloff {
+            FogFalloff::Exponential { density } => density,
+            _ => 0.0,
         };
-        fog.color = lerp_ch(fog.color, tc);
-        fog.directional_light_color = lerp_ch(fog.directional_light_color, tsc);
-        fog.directional_light_exponent += (texp - fog.directional_light_exponent) * f;
-        match &mut fog.falloff {
-            FogFalloff::Linear { start, end } => {
-                *start += (ts - *start) * f;
-                *end += (te - *end) * f;
-            }
-            _ => fog.falloff = FogFalloff::Linear { start: ts, end: te },
-        }
+        let next = cur + (target_density - cur) * 0.06;
+        fog.falloff = FogFalloff::Exponential { density: next };
+        fog.color = if storm {
+            Color::srgb(0.42, 0.33, 0.26)
+        } else {
+            Color::srgb(0.0, 0.0, 0.0)
+        };
     }
 }
 
