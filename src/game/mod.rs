@@ -8,6 +8,7 @@ pub mod hazards;
 pub mod items;
 pub mod lore;
 pub mod rocket;
+pub mod regions;
 pub mod rng;
 pub mod save;
 pub mod survival;
@@ -177,6 +178,10 @@ pub struct Session {
     pub kits: [bool; 4],
     /// Открыто окно настроек (вместо паузы).
     pub settings_open: bool,
+    /// Открыта карта [M] (транзиентно, в сейв не пишется).
+    pub map_open: bool,
+    /// Индекс dev-телепорта (F6), транзиентно.
+    pub dev_tp: u8,
 }
 
 impl Session {
@@ -258,6 +263,8 @@ impl Session {
             shake: 0.0,
             kits: [false; 4],
             settings_open: false,
+            map_open: false,
+            dev_tp: 0,
         };
         s.hazards.rng = rng::Rng::new(seed ^ 0x0D00_0000_0000_00F1);
         s
@@ -361,8 +368,9 @@ impl Session {
                     || self.inv_open
                     || self.craft_open
                     || self.build_open
+                    || self.map_open
                 {
-                    return; // меню замораживают мир
+                    return; // меню и карта замораживают мир
                 }
                 self.tick_play(dt);
             }
@@ -1608,6 +1616,12 @@ impl Session {
         let was = self.build_open;
         self.close_all_overlays();
         self.build_open = !was;
+    }
+
+    /// Открыть/закрыть карту [M].
+    pub fn toggle_map(&mut self) {
+        self.map_open = !self.map_open;
+        self.events.push(SEvent::Sound(Snd::Click));
     }
 
     pub fn toggle_pause(&mut self) {

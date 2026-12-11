@@ -1,6 +1,7 @@
 //! Визуальный слой Bevy: связывает ядро Session с 3D-миром и UI.
 
 pub mod ai;
+pub mod map;
 pub mod player;
 pub mod poi;
 pub mod props;
@@ -200,6 +201,7 @@ impl Plugin for GameViewPlugin {
                     sky::sky_setup,
                     visor::visor_setup.before(ui::hud_setup),
                     poi::poi_world_setup.after(props::build_matlib),
+                    map::map_setup.after(poi::poi_world_setup),
                 ),
             )
             .add_systems(
@@ -212,6 +214,7 @@ impl Plugin for GameViewPlugin {
                     sky::sky_meteors.after(sky::sky_update),
                     sky::sky_visibility.after(player::input_and_tick),
                     visor::visor_update.after(ui::hud_update),
+                    map::map_update.after(player::input_and_tick),
                     poi::poi_update
                         .after(player::input_and_tick)
                         .before(ai::ai_think),

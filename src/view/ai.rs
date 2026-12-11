@@ -17,7 +17,7 @@ pub struct AiState {
     pub active: Option<String>,
     pub shown: f32,
     pub hold: f32,
-    pub cds: std::collections::HashMap<&'static str, f32>,
+    pub cds: std::collections::HashMap<String, f32>,
     pub last_any: f32,
     pub last_obj: usize,
     pub storm: bool,
@@ -27,6 +27,8 @@ pub struct AiState {
     pub day_night: u32,
     pub started: bool,
     pub idle: f32,
+    /// Текущий сектор карты (usize::MAX — «дно»).
+    pub cur_region: usize,
 }
 
 impl Default for AiState {
@@ -46,6 +48,7 @@ impl Default for AiState {
             day_night: 0,
             started: false,
             idle: 0.0,
+            cur_region: usize::MAX,
         }
     }
 }
@@ -67,13 +70,13 @@ const LORE: [&str; 12] = [
 ];
 
 /// Добавить реплику в очередь (с кулдауном по ключу).
-pub fn say(ai: &mut AiState, now: f32, key: &'static str, cd: f32, text: impl Into<String>) {
+pub fn say(ai: &mut AiState, now: f32, key: &str, cd: f32, text: impl Into<String>) {
     if let Some(&t0) = ai.cds.get(key) {
         if now - t0 < cd {
             return;
         }
     }
-    ai.cds.insert(key, now);
+    ai.cds.insert(key.to_string(), now);
     ai.queue.push(text.into());
     if ai.queue.len() > 4 {
         ai.queue.remove(0);
@@ -92,7 +95,7 @@ pub fn ai_think(game: Res<Game>, mut ai: ResMut<AiState>, time: Res<Time>) {
     if !ai.started {
         ai.started = true;
         say(&mut ai, now, "intro", 1.0,
-            "Скафандр КР-7: герметичность в норме, мощность 98%. Я — ЭХО-7, встроенный ИИ. Внешняя среда: вакуум, −45 °C. Работаем.");
+            "Скафандр КР-7: герметичность в норме, мощность 98%. Я — ЭХО-7, встроенный ИИ. Внешняя среда: вакуум, −45 °C. Карта — [M], сектора подписаны. Работаем.");
         return;
     }
 
@@ -146,6 +149,14 @@ pub fn ai_think(game: Res<Game>, mut ai: ResMut<AiState>, time: Res<Time>) {
         ai.day_night = day;
         say(&mut ai, now, "night", 10.0,
             "Закат. Ночь — 14 часов при −96 °C. Я бы оставался рядом с теплом.");
+    }
+
+    // Сектора карты: реплика при первом входе
+    let (ri, _) = crate::game::regions::region_at(g.player.pos.x, g.player.pos.z);
+    if ri != ai.cur_region {
+        ai.cur_region = ri;
+        let line = crate::game::regions::region_line(ri);
+        say(&mut ai, now, &format!("reg{}", ri), 999999.0, line);
     }
 
     // Показатели скафандра

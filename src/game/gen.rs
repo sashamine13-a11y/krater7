@@ -134,6 +134,19 @@ impl Terrain {
             Depress { x: 505.0, z: 510.0, r: 7.0, d: 1.2 },
             Depress { x: 460.0, z: 540.0, r: 9.0, d: 1.5 },
             Depress { x: 415.0, z: 570.0, r: 8.0, d: 1.3 },
+            // Ледник Селены: россыпь мелких кратеров в вечных тенях
+            Depress { x: -520.0, z: 780.0, r: 60.0, d: 6.0 },
+            Depress { x: -680.0, z: 900.0, r: 70.0, d: 8.0 },
+            Depress { x: -430.0, z: 950.0, r: 50.0, d: 5.0 },
+            Depress { x: -800.0, z: 760.0, r: 55.0, d: 6.5 },
+            Depress { x: -580.0, z: 1020.0, r: 45.0, d: 4.5 },
+            // Поле Гейзеров: цепочка устьев
+            Depress { x: 660.0, z: 120.0, r: 18.0, d: 2.5 },
+            Depress { x: 712.0, z: 172.0, r: 22.0, d: 3.0 },
+            Depress { x: 742.0, z: 108.0, r: 15.0, d: 2.0 },
+            Depress { x: 688.0, z: 58.0, r: 12.0, d: 1.8 },
+            // Площадка Купола Колумба: широкая просадка под руины
+            Depress { x: -1150.0, z: 250.0, r: 160.0, d: 3.5 },
         ];
         let mounds = vec![
             // Хребет на СВ — линия из четырёх валов
@@ -146,6 +159,12 @@ impl Terrain {
             Mound { x: -1100.0, z: -300.0, r: 130.0, h: 14.0 },
             Mound { x: 900.0, z: 900.0, r: 110.0, h: 10.0 },
             Mound { x: -560.0, z: 1060.0, r: 100.0, h: 9.0 },
+            // Море Дюн: дюнный гряды с ЮВ на СЗ
+            Mound { x: 450.0, z: 650.0, r: 130.0, h: 10.0 },
+            Mound { x: 560.0, z: 720.0, r: 140.0, h: 12.0 },
+            Mound { x: 680.0, z: 790.0, r: 130.0, h: 10.0 },
+            Mound { x: 800.0, z: 860.0, r: 120.0, h: 9.0 },
+            Mound { x: 910.0, z: 930.0, r: 110.0, h: 8.0 },
         ];
         craters.shrink_to_fit();
         Terrain {
@@ -160,18 +179,25 @@ impl Terrain {
                 Rille { x: -150.0, z: -150.0, ang: -0.6, len: 520.0, w: 9.0, depth: 2.4, meander: 26.0, freq: 0.022 },
                 // Малый канал на севере
                 Rille { x: 150.0, z: 620.0, ang: 2.6, len: 380.0, w: 6.0, depth: 1.6, meander: 18.0, freq: 0.03 },
+                // Каньон Рарог: главный канал + две ветви
+                Rille { x: 470.0, z: -140.0, ang: 0.12, len: 720.0, w: 14.0, depth: 5.0, meander: 42.0, freq: 0.018 },
+                Rille { x: 800.0, z: -230.0, ang: -0.55, len: 330.0, w: 9.0, depth: 3.2, meander: 24.0, freq: 0.03 },
+                Rille { x: 300.0, z: -260.0, ang: 2.85, len: 300.0, w: 8.0, depth: 2.8, meander: 20.0, freq: 0.026 },
             ],
             scarps: vec![
                 // Разлом на западе дна — ступень высотой 7 м
                 Scarp { x: -900.0, z: -50.0, ang: 1.35, len: 700.0, drop: 7.0 },
                 // Малый уступ на юго-востоке
                 Scarp { x: 500.0, z: 850.0, ang: 0.4, len: 300.0, drop: 4.0 },
+                // Шельф Ледника Селены: запад линии поднят на 8 м
+                Scarp { x: -620.0, z: 900.0, ang: 1.57, len: 800.0, drop: 8.0 },
             ],
             bumps: vec![
                 Depress { x: 0.0, z: -400.0, r: 260.0, d: 1.3 },
                 Depress { x: 700.0, z: 150.0, r: 220.0, d: 1.0 },
                 Depress { x: -350.0, z: 750.0, r: 200.0, d: 0.9 },
                 Depress { x: 1000.0, z: -800.0, r: 180.0, d: 1.1 },
+                Depress { x: 640.0, z: 770.0, r: 400.0, d: 1.0 },
             ],
             planet_az: 2.1,
             flat_x: 820.0,
@@ -496,7 +522,7 @@ pub fn generate(seed: u64) -> GeneratedWorld {
     let mut taken: Vec<(V2, f32)> = Vec::new();
 
     // 1) Капсула «Феникс» — садится в ровной посадочной зоне (п.11: участок без шума)
-    let capsule_rot = rng.range(0.0, TAU);
+    let capsule_rot: f32 = 2.4; // фиксированный азимут посадки (авторская карта)
     let capsule = V2 {
         x: terrain.flat_x + capsule_rot.cos() * 14.0,
         z: terrain.flat_z + capsule_rot.sin() * 14.0,
@@ -515,66 +541,39 @@ pub fn generate(seed: u64) -> GeneratedWorld {
         push_obj(&mut objs, &mut next_id, ObjKind::Kit { slot }, p, ang + std::f32::consts::PI, 0.0);
     }
 
-    // 2) Стартовые обломки рядом с капсулой (гарант онбординга)
-    let starter: [(ItemKind, u16); 7] = [
-        (ItemKind::Scrap, 4),
-        (ItemKind::Scrap, 4),
-        (ItemKind::Scrap, 3),
-        (ItemKind::Electronics, 1),
-        (ItemKind::Electronics, 1),
-        (ItemKind::Scrap, 2),
-        (ItemKind::Organics, 2),
+    // 2) Стартовые обломки: веер разлёта от посадки, координаты автора карты
+    let starter: [(f32, f32, ItemKind, u16); 7] = [
+        (58.0, 42.0, ItemKind::Scrap, 4),
+        (112.0, -30.0, ItemKind::Scrap, 4),
+        (95.0, -85.0, ItemKind::Scrap, 3),
+        (150.0, 15.0, ItemKind::Electronics, 1),
+        (60.0, 120.0, ItemKind::Electronics, 1),
+        (190.0, -60.0, ItemKind::Scrap, 2),
+        (135.0, 80.0, ItemKind::Organics, 2),
     ];
-    for (item, count) in starter {
-        let mut p = None;
-        for _ in 0..300 {
-            let ang = rng.range(0.0, TAU);
-            let d = rng.range(40.0, 165.0);
-            let q = V2 {
-                x: capsule.x + ang.cos() * d,
-                z: capsule.z + ang.sin() * d,
-            };
-            if q.len() > terrain.floor_r - 110.0 || terrain.slope(q.x, q.z) > 0.22 {
-                continue;
-            }
-            if taken.iter().any(|(t, s)| q.dist(t) < *s) {
-                continue;
-            }
-            p = Some(q);
-            break;
-        }
-        if let Some(q) = p {
-            taken.push((q, 7.0));
-            push_obj(
-                &mut objs,
-                &mut next_id,
-                ObjKind::Debris { item, count },
-                q,
-                rng.range(0.0, TAU),
-                1.0,
-            );
-        }
+    for (dx, dz, item, count) in starter {
+        let q = V2 {
+            x: capsule.x + dx,
+            z: capsule.z + dz,
+        };
+        taken.push((q, 7.0));
+        push_obj(
+            &mut objs,
+            &mut next_id,
+            ObjKind::Debris { item, count },
+            q,
+            rng.range(0.0, TAU),
+            1.0,
+        );
     }
 
-    // 3) Обломки корабля «Магеллан»: 4 секции кластером
-    let az = rng.range(0.0, TAU);
-    let dist = rng.range(950.0, 1400.0);
-    let base = V2 {
-        x: az.cos() * dist,
-        z: az.sin() * dist,
-    };
-    let tang = V2 {
-        x: -az.sin(),
-        z: az.cos(),
-    };
-    let rad = V2 {
-        x: az.cos(),
-        z: az.sin(),
-    };
-    let hull = base;
-    let engine = base + tang * 48.0 + rad * 18.0;
-    let cockpit = base - tang * 52.0 - rad * 10.0;
-    let tank = base + tang * 10.0 + rad * 42.0;
+    // 3) Место падения «Магеллана»: корабль выкатился из Каньона Рарог и
+    // процарапал дно — след сорванных контейнеров ведёт к секциям.
+    let az = 0.12;
+    let hull = V2 { x: 450.0, z: -20.0 };
+    let engine = V2 { x: 510.0, z: -38.0 };
+    let cockpit = V2 { x: 410.0, z: -25.0 };
+    let tank = V2 { x: 480.0, z: -45.0 };
     for (p, kind) in [
         (hull, ObjKind::ShipHull),
         (engine, ObjKind::ShipEngine),
@@ -585,35 +584,49 @@ pub fn generate(seed: u64) -> GeneratedWorld {
         taken.push((p, 42.0));
         push_obj(&mut objs, &mut next_id, kind, p, az + std::f32::consts::PI, 0.0);
     }
+    // След заноса: грузовые контейнеры вдоль траектории (добыча на старте маршрута)
+    let trail: [(f32, f32, ItemKind, u16); 4] = [
+        (330.0, -35.0, ItemKind::Scrap, 3),
+        (365.0, -28.0, ItemKind::FuelCan, 1),
+        (400.0, -22.0, ItemKind::Scrap, 4),
+        (430.0, -24.0, ItemKind::Electronics, 1),
+    ];
+    for (x, z, item, count) in trail {
+        let p = V2 { x, z };
+        taken.push((p, 7.0));
+        push_obj(&mut objs, &mut next_id, ObjKind::Debris { item, count }, p, az, 1.0);
+    }
 
-    // 4) Два разбившихся спутника: «Витязь-9» (с навблоком) и «Гелиос-3»
-    for i in 0..2u8 {
-        let a = rng.range(0.0, TAU);
-        let d = rng.range(1450.0, 1750.0);
-        let p = V2 {
-            x: a.cos() * d,
-            z: a.sin() * d,
-        };
+    // 4) Кладбище Спутников: «Витязь-9» (навблок) и «Гелиос-3» на востоке
+    for (x, z, variant, navblock) in [
+        (1350.0f32, -450.0f32, 0u8, true),
+        (1290.0, -382.0, 1u8, false),
+    ] {
+        let p = V2 { x, z };
         taken.push((p, 80.0));
         push_obj(
             &mut objs,
             &mut next_id,
-            ObjKind::Satellite {
-                variant: i,
-                navblock: i == 0,
-            },
+            ObjKind::Satellite { variant, navblock },
             p,
             rng.range(0.0, TAU),
             5.0,
         );
     }
 
-    // 5) Пять научных зондов с чёрными ящиками
-    for i in 0..5usize {
-        if let Some(p) = try_place(&mut rng, &terrain, &taken, 350.0, terrain.floor_r - 160.0, 60.0, 0.22) {
-            taken.push((p, 60.0));
-            push_obj(&mut objs, &mut next_id, ObjKind::Probe { lore: i }, p, rng.range(0.0, TAU), 2.0);
-        }
+    // 5) Шесть научных зондов — по одному в секторе карты (лор привязан к месту)
+    let probes: [(f32, f32); 6] = [
+        (-1120.0, 230.0),  // «Пионер-4» — Купол Колумба
+        (-500.0, 830.0),   // «АТ-11» — Башня АТ-11
+        (1340.0, -470.0),  // «Вечный курс» — Кладбище Спутников
+        (705.0, 140.0),    // Поле Гейзеров
+        (620.0, 780.0),    // Море Дюн
+        (560.0, -190.0),   // вход в Каньон Рарог
+    ];
+    for (i, (x, z)) in probes.iter().enumerate() {
+        let p = V2 { x: *x, z: *z };
+        taken.push((p, 60.0));
+        push_obj(&mut objs, &mut next_id, ObjKind::Probe { lore: i }, p, rng.range(0.0, TAU), 2.0);
     }
 
     // 6) Поле мелких обломков (ресурсы)
@@ -661,18 +674,19 @@ pub fn generate(seed: u64) -> GeneratedWorld {
     spawn_mineral(MineralType::Titanium, 9, (6, 11));
     spawn_mineral(MineralType::Tritium, 4, (2, 3));
 
-    // Лёд — у мелких кратеров (тени/низкие температуры) + добор до 12 жил на дне
-    let mut ice_placed = 0usize;
-    for c in terrain.craters.iter().take(11) {
-        let ang = rng.range(0.0, TAU);
-        let d = c.r * rng.range(0.25, 0.55);
-        let p = V2 {
-            x: c.x + ang.cos() * d,
-            z: c.z + ang.sin() * d,
-        };
-        if terrain.slope(p.x, p.z) > 0.5 || p.len() > terrain.floor_r - 110.0 {
-            continue;
-        }
+    // Лёд — авторские жилы Ледника Селены (вечные тени кратеров) + добор до 12
+    let ice_spots: [(f32, f32); 8] = [
+        (-520.0, 780.0),
+        (-680.0, 900.0),
+        (-430.0, 950.0),
+        (-800.0, 760.0),
+        (-580.0, 1020.0),
+        (-700.0, 700.0),
+        (-450.0, 880.0),
+        (-880.0, 860.0),
+    ];
+    for (x, z) in ice_spots {
+        let p = V2 { x, z };
         taken.push((p, 5.0));
         push_obj(
             &mut objs,
@@ -682,8 +696,8 @@ pub fn generate(seed: u64) -> GeneratedWorld {
             0.0,
             rng.range_i(6, 10) as f32,
         );
-        ice_placed += 1;
     }
+    let mut ice_placed = 8usize;
     while ice_placed < 12 {
         let Some(p) = try_place(&mut rng, &terrain, &taken, 150.0, terrain.floor_r - 130.0, 6.0, 0.3) else {
             break;
@@ -709,6 +723,20 @@ pub fn generate(seed: u64) -> GeneratedWorld {
         if terrain.slope(p.x, p.z) > 0.45 {
             continue;
         }
+        taken.push((p, 6.0));
+        push_obj(
+            &mut objs,
+            &mut next_id,
+            ObjKind::Mineral { m: MineralType::Tritium },
+            p,
+            0.0,
+            rng.range_i(2, 3) as f32,
+        );
+    }
+
+    // Тритий — у гейзеров (сопла выбрасывают концентраты)
+    for (x, z) in [(700.0f32, 150.0), (690.0, 60.0)] {
+        let p = V2 { x, z };
         taken.push((p, 6.0));
         push_obj(
             &mut objs,

@@ -53,6 +53,8 @@ pub struct DamageOverlay;
 pub struct AiPanel;
 #[derive(Component)]
 pub struct AiText;
+#[derive(Component)]
+pub struct SectorText;
 
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum UiAction {
@@ -97,6 +99,7 @@ pub struct UiRefs {
     pub storm: Entity,
     pub damage: Entity,
     pub ai_text: Entity,
+    pub sector: Entity,
 }
 
 /// Текущий оверлей.
@@ -146,7 +149,7 @@ fn set_text(t: &mut Text, s: &str) {
     t.0 = s.to_string();
 }
 
-fn text_bundle(font: &Handle<Font>, s: &str, size: f32, color: Color, justify: JustifyText) -> impl Bundle {
+pub fn text_bundle(font: &Handle<Font>, s: &str, size: f32, color: Color, justify: JustifyText) -> impl Bundle {
     (
         Text::new(s.to_string()),
         TextFont {
@@ -234,7 +237,10 @@ pub fn hud_setup(mut commands: Commands, fonts: Res<FontHandles>) {
         ))
         .id();
 
-    let clock = commands
+    // Важно: в UiRefs кладём сущность ТЕКСТА (не контейнера) — иначе
+    // обновления текста тихо не срабатывают.
+    let mut clock = Entity::PLACEHOLDER;
+    let _clock_box = commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -244,7 +250,24 @@ pub fn hud_setup(mut commands: Commands, fonts: Res<FontHandles>) {
             },
         ))
         .with_children(|p| {
-            spawn_text(p, &fb, "День 1  07:12  −45°C  С", 23.0, Color::srgb(0.92, 0.95, 1.0), ClockText);
+            clock = spawn_text(p, &fb, "День 1  07:12  −45°C  С", 23.0, Color::srgb(0.92, 0.95, 1.0), ClockText);
+        })
+        .id();
+
+    let mut sector = Entity::PLACEHOLDER;
+    let _sector_box = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Percent(50.0),
+                top: Val::Px(10.0),
+                margin: UiRect::new(Val::Px(-170.0), Val::Px(0.0), Val::Px(0.0), Val::Px(0.0)),
+                width: Val::Px(340.0),
+                ..default()
+            },
+        ))
+        .with_children(|p| {
+            sector = spawn_text(p, &fb, "", 16.0, Color::srgb(0.55, 0.9, 1.0), SectorText);
         })
         .id();
 
@@ -509,6 +532,7 @@ pub fn hud_setup(mut commands: Commands, fonts: Res<FontHandles>) {
         storm,
         damage,
         ai_text,
+        sector,
     });
 }
 
@@ -527,6 +551,11 @@ pub fn hud_update(
 ) {
     let g = &game.0;
     let dt = time.delta_secs();
+    // Сектор карты над центром экрана
+    if let Ok(mut t) = q_text.get_mut(refs.sector) {
+        let (_, name) = crate::game::regions::region_at(g.player.pos.x, g.player.pos.z);
+        set_text(&mut t, &format!("◈ {}", name));
+    }
 
     // Тосты и предупреждения: таймеры
     for (_, ttl) in toasts_res.toasts.iter_mut() {

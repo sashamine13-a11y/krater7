@@ -64,7 +64,9 @@ pub fn input_and_tick(
 
     // Интерфейс
     if keys.just_pressed(KeyCode::Escape) {
-        if g.reading.is_some() {
+        if g.map_open {
+            g.toggle_map();
+        } else if g.reading.is_some() {
             g.lore_close();
         } else if g.settings_open {
             g.settings_open = false; // назад в паузу
@@ -83,6 +85,28 @@ pub fn input_and_tick(
     }
     if playing && keys.just_pressed(KeyCode::KeyB) {
         g.toggle_build();
+    }
+    if playing && keys.just_pressed(KeyCode::KeyM) {
+        g.toggle_map();
+    }
+    // DEV: F6 — телепорт по вехам карты (проверка секторов)
+    if playing && keys.just_pressed(KeyCode::F6) {
+        const WP: [(f32, f32); 9] = [
+            (820.0, -540.0),
+            (500.0, -170.0),
+            (700.0, 150.0),
+            (1330.0, -430.0),
+            (640.0, 770.0),
+            (-500.0, 830.0),
+            (-1150.0, 250.0),
+            (-650.0, 620.0),
+            (430.0, -780.0),
+        ];
+        g.dev_tp = (g.dev_tp + 1) % WP.len() as u8;
+        let (x, z) = WP[g.dev_tp as usize];
+        g.dbg_teleport(x, z);
+        g.events
+            .push(crate::game::events::SEvent::Toast(format!("DEV: веха {}", g.dev_tp)));
     }
     if keys.just_pressed(KeyCode::F5) {
         match g.save_json() {

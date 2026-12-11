@@ -1,6 +1,7 @@
-//! Точки интереса и следы: посадочная ступень «Гелиос-4», разбитый ровер
-//! «Атлант», три маячка связи (мигают, дают метки на компасе) и следы ног
-//! на реголите. Всё спавнится относительно капсулы сессии.
+//! Сет-писы единой карты и следы: посадочная площадка М-9, башня АТ-11,
+//! Купол Колумба, Кладбище Спутников, гейзеры, трасса падения «Магеллана»,
+//! ступень «Гелиос-4», ровер «Атлант», маячки и следы ног на реголите.
+//! Координаты абсолютные — авторская карта, не привязана к капсуле.
 
 use bevy::audio::{AudioPlayer, PlaybackSettings};
 use bevy::prelude::*;
@@ -13,7 +14,7 @@ use crate::view::props::{MatLib, MeshLib};
 use crate::view::sfx::SfxLib;
 use crate::view::Game;
 
-pub const POI_COUNT: usize = 5;
+pub const POI_COUNT: usize = 8;
 
 #[derive(Resource, Default)]
 pub struct PoiState {
@@ -21,8 +22,10 @@ pub struct PoiState {
     pub pos: Vec<V2>,
     pub labels: Vec<&'static str>,
     pub ai_lines: Vec<&'static str>,
-    /// (материал огня, фаза, базовый цвет) — маячки мигают.
+    /// (материал огня, фаза, базовый цвет) — маячки и башня мигают.
     pub beacon_mats: Vec<(Handle<StandardMaterial>, f32, [f32; 3])>,
+    /// (сущность, материал, фаза) — пар над гейзерами.
+    pub steam: Vec<(Entity, Handle<StandardMaterial>, f32)>,
     pub discovered: [bool; POI_COUNT],
     pub foot_ents: Vec<Entity>,
     pub foot_mats: Vec<Handle<StandardMaterial>>,
@@ -33,23 +36,45 @@ pub struct PoiState {
     pub last_pos: Option<V2>,
 }
 
-const POI_OFFS: [(f32, f32); POI_COUNT] = [(150.0, -95.0), (-120.0, 135.0), (85.0, 165.0), (-150.0, -60.0), (25.0, -175.0)];
+/// Точки интереса: 0..4 — открываются при подходе, 5..7 — маячки видны всегда.
+const POI_POS: [(f32, f32); POI_COUNT] = [
+    (-1120.0, 270.0),
+    (620.0, 760.0),
+    (-500.0, 830.0),
+    (-1150.0, 250.0),
+    (1320.0, -420.0),
+    (560.0, -190.0),
+    (600.0, 700.0),
+    (-520.0, 760.0),
+];
 const POI_LABELS: [&str; POI_COUNT] = [
     "Ступень «Гелиос-4»",
     "Ровер «Атлант»",
-    "Маяк «Л-1»",
-    "Маяк «Л-2»",
-    "Маяк «Л-3»",
+    "Башня АТ-11",
+    "Купол Колумб",
+    "Кладбище Спутников",
+    "Маяк «Каньон»",
+    "Маяк «Дюны»",
+    "Маяк «Ледник»",
 ];
 const POI_LINES: [&str; POI_COUNT] = [
     "Зафиксирован объект: посадочная ступень «Гелиос-4», миссия 2019 года. Экипаж так и не дождался эвакуации. Включаю её маячок в память о них.",
-    "Ровер «Атлант». Чёрный ящик: спуск на 31 км/ч при крене 24°. Реголит не прощает скорости.",
-    "Маяк «Л-1» в сети. Ретранслятор пишет в общий канал: нас всё ещё ищут.",
-    "Маяк «Л-2» в сети. Три точки опоры — уже почти дом.",
-    "Маяк «Л-3» в сети. Триангуляция завершена: карту вижу чётче.",
+    "Ровер «Атлант», застрял в дюнах. Чёрный ящик: спуск на 31 км/ч при крене 24°. Реголит не прощает скорости.",
+    "Башня АТ-11, высота 55 метров. Самое высокое сооружение на спутнике. Антенна ещё передаёт пеленги — двадцать лет подряд.",
+    "Купол Колумб. Колония на двенадцать душ, прожила восемь месяцев. Записей об эвакуации нет. Отмечаю как мемориал.",
+    "Кладбище Спутников. Шесть аппаратов в радиусе ста метров — орбитальный дрейф стягивал их сюда, как в воронку.",
+    "Маяк «Каньон» активен. Отметка у входа в Рарог: под обрывом спокойно даже в метеорный поток.",
+    "Маяк «Дюны» активен. Отметка над перевалом: за грядой начинается дрейф песка.",
+    "Маяк «Ледник» активен. Отметка над шельфом: лёд — в тени кратеров, ищите блеск стекла.",
 ];
 
-/// Спавн POI и пула следов (Startup, после meshlib/matlib).
+/// Абсолютные координаты декораций вне списка POI.
+const PAD_POS: (f32, f32) = (820.0, -540.0); // площадка М-9 (спавн)
+const GEYSER_VENTS: [(f32, f32); 4] = [(700.0, 150.0), (712.0, 172.0), (742.0, 108.0), (688.0, 58.0)];
+const CARGO_TRAIL: [(f32, f32); 4] = [(330.0, -35.0), (365.0, -28.0), (400.0, -22.0), (430.0, -24.0)];
+
+/// Спавн сет-писов и пула следов (Startup, после meshlib/matlib).
+#[allow(clippy::too_many_arguments)]
 pub fn poi_world_setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -59,7 +84,6 @@ pub fn poi_world_setup(
     game: Res<Game>,
     mut st: ResMut<PoiState>,
 ) {
-    let cap = game.0.capsule_pos;
     let terrain = &game.0.terrain;
 
     let body_mesh = meshes.add(Cylinder::new(2.2, 5.0));
@@ -67,20 +91,20 @@ pub fn poi_world_setup(
     let wheel_mesh = meshes.add(Cylinder::new(0.42, 0.3));
     let panel_mesh = meshes.add(Cuboid::new(2.2, 0.08, 1.2));
     let tip_mesh = meshes.add(Sphere::new(0.5));
+    let vent_mesh = meshes.add(Cone::new(2.5, 3.0));
+    let pod_mesh = meshes.add(Cylinder::new(1.1, 3.2));
+    let scorch_mesh = meshes.add(Cuboid::new(1.0, 0.08, 1.0));
 
-    for (i, (ox, oz)) in POI_OFFS.iter().enumerate() {
-        let x = cap.x + ox;
-        let z = cap.z + oz;
-        let h = terrain.height(x, z);
-        st.pos.push(V2 { x, z });
+    // ---------- Точки интереса ----------
+    for (i, (x, z)) in POI_POS.iter().enumerate() {
+        let h = terrain.height(*x, *z);
+        st.pos.push(V2 { x: *x, z: *z });
         st.labels.push(POI_LABELS[i]);
         st.ai_lines.push(POI_LINES[i]);
-        let root = commands
-            .spawn(Transform::from_xyz(x, h, z))
-            .id();
+        let root = commands.spawn(Transform::from_xyz(*x, h, *z)).id();
         match i {
             0 => {
-                // Ступень: наклонённый корпус + сопло + опоры
+                // Ступень «Гелиос-4»: наклонённый корпус + сопло + опоры
                 commands.entity(root).with_children(|p| {
                     p.spawn((
                         Mesh3d(body_mesh.clone()),
@@ -100,21 +124,22 @@ pub fn poi_world_setup(
                             Mesh3d(meshes_lib.box_.clone()),
                             MeshMaterial3d(mats_lib.metal_dark.clone()),
                             Transform::from_xyz(a.cos() * 2.4, 0.9, a.sin() * 2.4)
-                                .with_rotation(Quat::from_rotation_y(-a)
-                                    * Quat::from_rotation_x(0.5))
+                                .with_rotation(
+                                    Quat::from_rotation_y(-a) * Quat::from_rotation_x(0.5),
+                                )
                                 .with_scale(Vec3::new(0.3, 3.4, 0.3)),
                         ));
                     }
                 });
             }
             1 => {
-                // Ровер: корпус, три колеса (четвёртое отлетело), панель
+                // Ровер «Атлант»: корпус, три колеса, сорванная панель
                 commands.entity(root).with_children(|p| {
                     p.spawn((
                         Mesh3d(meshes_lib.box_.clone()),
                         MeshMaterial3d(mats_lib.rust.clone()),
                         Transform::from_xyz(0.0, 0.75, 0.0)
-                            .with_rotation(Quat::from_rotation_z(0.06))
+                            .with_rotation(Quat::from_rotation_z(0.10))
                             .with_scale(Vec3::new(2.4, 0.9, 1.5)),
                     ));
                     for (wx, wz) in [(-0.85, 0.8), (-0.85, -0.8), (0.8, 0.8)] {
@@ -122,22 +147,187 @@ pub fn poi_world_setup(
                             Mesh3d(wheel_mesh.clone()),
                             MeshMaterial3d(mats_lib.metal_dark.clone()),
                             Transform::from_xyz(wx, 0.4, wz)
-                                .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+                                .with_rotation(Quat::from_rotation_z(
+                                    std::f32::consts::FRAC_PI_2,
+                                )),
                         ));
                     }
                     p.spawn((
                         Mesh3d(panel_mesh.clone()),
                         MeshMaterial3d(mats_lib.solar.clone()),
-                        Transform::from_xyz(-0.4, 1.35, 0.0)
-                            .with_rotation(Quat::from_rotation_z(-0.55)),
+                        Transform::from_xyz(-2.2, 0.35, 0.8)
+                            .with_rotation(Quat::from_rotation_z(-1.35)),
                     ));
                 });
             }
+            2 => {
+                // Башня АТ-11: 55 м, сужающиеся секции, тарелка, мигающий огонь
+                commands.entity(root).with_children(|p| {
+                    for (w, y) in [(3.2f32, 5.5f32), (2.6, 16.0), (2.0, 27.0), (1.5, 38.0)] {
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.metal_light.clone()),
+                            Transform::from_xyz(0.0, y, 0.0).with_scale(Vec3::new(w, 11.0, w)),
+                        ));
+                    }
+                    p.spawn((
+                        Mesh3d(meshes_lib.box_.clone()),
+                        MeshMaterial3d(mats_lib.metal_dark.clone()),
+                        Transform::from_xyz(0.0, 46.5, 0.0).with_scale(Vec3::new(3.0, 3.0, 3.0)),
+                    ));
+                    p.spawn((
+                        Mesh3d(tip_mesh.clone()),
+                        MeshMaterial3d(mats_lib.metal_light.clone()),
+                        Transform::from_xyz(0.0, 49.5, 0.0)
+                            .with_scale(Vec3::new(5.0, 2.2, 5.0))
+                            .with_rotation(Quat::from_rotation_x(0.9)),
+                    ));
+                });
+                let bm = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.35, 0.08, 0.05),
+                    emissive: LinearRgba::rgb(1.0, 0.25, 0.18),
+                    ..default()
+                });
+                st.beacon_mats.push((bm.clone(), 4.0, [1.0, 0.25, 0.18]));
+                commands.entity(root).with_children(|p| {
+                    p.spawn((
+                        Mesh3d(tip_mesh.clone()),
+                        MeshMaterial3d(bm),
+                        Transform::from_xyz(0.0, 52.5, 0.0).with_scale(Vec3::splat(0.55)),
+                    ));
+                });
+            }
+            3 => {
+                // Купол Колумб: кольцо сегментов с брешами, упавшие половины
+                // оболочки, центральный хаб, лагерь у бреши
+                commands.entity(root).with_children(|p| {
+                    for k in 0..8 {
+                        if k == 2 || k == 4 || k == 7 {
+                            continue; // бреши в оболочке
+                        }
+                        let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                        let (sx, sz) = (a.cos() * 30.0, a.sin() * 30.0);
+                        let broken = k == 5;
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.hull_white.clone()),
+                            Transform::from_xyz(sx, if broken { 2.2 } else { 4.0 }, sz)
+                                .with_rotation(
+                                    Quat::from_rotation_y(-a)
+                                        * Quat::from_rotation_z(if broken { 0.5 } else { 0.0 }),
+                                )
+                                .with_scale(Vec3::new(22.0, if broken { 3.0 } else { 8.0 }, 1.6)),
+                        ));
+                    }
+                    p.spawn((
+                        Mesh3d(tip_mesh.clone()),
+                        MeshMaterial3d(mats_lib.hull_white.clone()),
+                        Transform::from_xyz(18.0, 1.0, -14.0).with_scale(Vec3::new(16.0, 5.0, 16.0)),
+                    ));
+                    p.spawn((
+                        Mesh3d(tip_mesh.clone()),
+                        MeshMaterial3d(mats_lib.hull_white.clone()),
+                        Transform::from_xyz(-26.0, 0.6, 20.0).with_scale(Vec3::new(13.0, 4.0, 13.0)),
+                    ));
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl.clone()),
+                        MeshMaterial3d(mats_lib.metal_light.clone()),
+                        Transform::from_xyz(0.0, 3.0, 0.0).with_scale(Vec3::new(2.2, 6.0, 2.2)),
+                    ));
+                    for (tx, tz, rot) in [(8.0, 9.0, 0.4), (11.0, 5.0, 0.9), (7.0, 4.0, 0.1)] {
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.rust.clone()),
+                            Transform::from_xyz(tx, 1.0, tz)
+                                .with_rotation(Quat::from_rotation_y(rot))
+                                .with_scale(Vec3::new(3.0, 2.0, 3.0)),
+                        ));
+                    }
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl_thin.clone()),
+                        MeshMaterial3d(mats_lib.antenna.clone()),
+                        Transform::from_xyz(6.0, 2.5, 8.0).with_scale(Vec3::new(1.0, 5.0, 1.0)),
+                    ));
+                });
+            }
+            4 => {
+                // Кладбище Спутников: 4 корпуса, мачта, полузасыпанная тарелка,
+                // россыпь обломков
+                commands.entity(root).with_children(|p| {
+                    for (k, (variant, ox, oz, rot)) in [
+                        (0usize, -24.0f32, -18.0f32, 0.7f32),
+                        (1, 20.0, -26.0, 2.1),
+                        (0, -6.0, 24.0, 1.4),
+                        (1, 34.0, 12.0, 0.2),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let y = if k == 2 { 0.9 } else { 0.6 };
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.metal_light.clone()),
+                            Transform::from_xyz(ox, y, oz)
+                                .with_rotation(Quat::from_rotation_y(rot))
+                                .with_scale(Vec3::new(2.2, 1.6, 2.2)),
+                        ));
+                        p.spawn((
+                            Mesh3d(panel_mesh.clone()),
+                            MeshMaterial3d(mats_lib.solar.clone()),
+                            Transform::from_xyz(ox + 2.6, y + 0.2, oz)
+                                .with_rotation(Quat::from_rotation_z(-0.35))
+                                .with_scale(Vec3::new(3.2, 1.0, 1.6)),
+                        ));
+                        p.spawn((
+                            Mesh3d(panel_mesh.clone()),
+                            MeshMaterial3d(mats_lib.solar.clone()),
+                            Transform::from_xyz(ox - 2.6, y + 0.3, oz)
+                                .with_rotation(Quat::from_rotation_z(0.6))
+                                .with_scale(Vec3::new(3.2, 1.0, 1.6)),
+                        ));
+                        if variant == 1 {
+                            p.spawn((
+                                Mesh3d(meshes_lib.cyl_thin.clone()),
+                                MeshMaterial3d(mats_lib.antenna.clone()),
+                                Transform::from_xyz(ox, y + 1.4, oz)
+                                    .with_scale(Vec3::new(1.0, 1.6, 1.0)),
+                            ));
+                        }
+                    }
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl_thin.clone()),
+                        MeshMaterial3d(mats_lib.antenna.clone()),
+                        Transform::from_xyz(4.0, 3.0, -8.0).with_scale(Vec3::new(1.0, 6.0, 1.0)),
+                    ));
+                    p.spawn((
+                        Mesh3d(tip_mesh.clone()),
+                        MeshMaterial3d(mats_lib.metal_dark.clone()),
+                        Transform::from_xyz(-14.0, 1.2, 6.0)
+                            .with_scale(Vec3::new(8.0, 2.0, 8.0))
+                            .with_rotation(Quat::from_rotation_z(0.4)),
+                    ));
+                    for (ox, oz) in [
+                        (10.0, 6.0),
+                        (-18.0, 10.0),
+                        (2.0, -20.0),
+                        (16.0, -4.0),
+                        (-8.0, -30.0),
+                    ] {
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.metal_dark.clone()),
+                            Transform::from_xyz(ox, 0.5, oz)
+                                .with_rotation(Quat::from_rotation_y(ox * 0.13))
+                                .with_scale(Vec3::new(1.2, 0.9, 1.6)),
+                        ));
+                    }
+                });
+            }
             _ => {
-                // Маячок: мачта + мигающий огонь
+                // Маячки: мачта + мигающий огонь
                 let (r, gch, b) = match i {
-                    2 => (1.0, 0.25, 0.18),
-                    3 => (0.25, 1.0, 0.45),
+                    5 => (1.0, 0.62, 0.18),
+                    6 => (0.25, 1.0, 0.45),
                     _ => (0.25, 0.85, 1.0),
                 };
                 let tip_mat = materials.add(StandardMaterial {
@@ -150,21 +340,121 @@ pub fn poi_world_setup(
                     p.spawn((
                         Mesh3d(meshes_lib.cyl_thin.clone()),
                         MeshMaterial3d(mats_lib.antenna.clone()),
-                        Transform::from_xyz(0.0, 1.2, 0.0)
-                            .with_scale(Vec3::new(1.7, 2.4, 1.7)),
+                        Transform::from_xyz(0.0, 1.2, 0.0).with_scale(Vec3::new(1.7, 2.4, 1.7)),
                     ));
                     p.spawn((
                         Mesh3d(tip_mesh.clone()),
                         MeshMaterial3d(tip_mat),
-                        Transform::from_xyz(0.0, 2.55, 0.0)
-                            .with_scale(Vec3::splat(0.36)),
+                        Transform::from_xyz(0.0, 2.55, 0.0).with_scale(Vec3::splat(0.36)),
                     ));
                 });
             }
         }
     }
 
-    // Пул следов: 64 подошвы, циклическая перезапись
+    // ---------- Посадочная площадка М-9 (спавн, без открытия) ----------
+    {
+        let (x, z) = PAD_POS;
+        let h = terrain.height(x, z);
+        let root = commands.spawn(Transform::from_xyz(x, h, z)).id();
+        commands.entity(root).with_children(|p| {
+            p.spawn((
+                Mesh3d(scorch_mesh.clone()),
+                MeshMaterial3d(mats_lib.metal_dark.clone()),
+                Transform::from_xyz(0.0, 0.06, 0.0).with_scale(Vec3::new(38.0, 3.0, 38.0)),
+            ));
+            p.spawn((
+                Mesh3d(scorch_mesh.clone()),
+                MeshMaterial3d(mats_lib.metal_light.clone()),
+                Transform::from_xyz(0.0, 0.14, 0.0).with_scale(Vec3::new(24.0, 2.0, 24.0)),
+            ));
+            p.spawn((
+                Mesh3d(meshes_lib.cyl_thin.clone()),
+                MeshMaterial3d(mats_lib.antenna.clone()),
+                Transform::from_xyz(14.0, 3.0, -6.0).with_scale(Vec3::new(1.0, 6.0, 1.0)),
+            ));
+            p.spawn((
+                Mesh3d(meshes_lib.box_.clone()),
+                MeshMaterial3d(mats_lib.capsule_accent.clone()),
+                Transform::from_xyz(15.0, 5.2, -6.0).with_scale(Vec3::new(1.8, 1.0, 0.08)),
+            ));
+            p.spawn((
+                Mesh3d(meshes_lib.box_.clone()),
+                MeshMaterial3d(mats_lib.rust.clone()),
+                Transform::from_xyz(-10.0, 0.8, 8.0).with_scale(Vec3::new(2.0, 1.4, 2.0)),
+            ));
+            p.spawn((
+                Mesh3d(meshes_lib.box_.clone()),
+                MeshMaterial3d(mats_lib.rust.clone()),
+                Transform::from_xyz(-12.5, 0.7, 5.5)
+                    .with_rotation(Quat::from_rotation_y(0.7))
+                    .with_scale(Vec3::new(1.8, 1.2, 1.8)),
+            ));
+            for k in 0..6 {
+                let a = k as f32 / 6.0 * std::f32::consts::TAU;
+                p.spawn((
+                    Mesh3d(meshes_lib.cyl_thin.clone()),
+                    MeshMaterial3d(mats_lib.metal_dark.clone()),
+                    Transform::from_xyz(a.cos() * 17.0, 0.7, a.sin() * 17.0)
+                        .with_scale(Vec3::new(1.0, 1.4, 1.0)),
+                ));
+                p.spawn((
+                    Mesh3d(tip_mesh.clone()),
+                    MeshMaterial3d(mats_lib.battery_green.clone()),
+                    Transform::from_xyz(a.cos() * 17.0, 1.5, a.sin() * 17.0)
+                        .with_scale(Vec3::splat(0.28)),
+                ));
+            }
+        });
+    }
+
+    // ---------- Поле Гейзеров: конусы устьев + столбы пара ----------
+    for (k, (x, z)) in GEYSER_VENTS.iter().enumerate() {
+        let h = terrain.height(*x, *z);
+        let root = commands.spawn(Transform::from_xyz(*x, h, *z)).id();
+        commands.entity(root).with_children(|p| {
+            p.spawn((
+                Mesh3d(vent_mesh.clone()),
+                MeshMaterial3d(mats_lib.rock.clone()),
+                Transform::from_xyz(0.0, 1.4, 0.0).with_scale(Vec3::new(2.4, 2.8, 2.4)),
+            ));
+        });
+        let sm = materials.add(StandardMaterial {
+            base_color: Color::srgba(0.9, 0.88, 0.85, 0.22),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            fog_enabled: false,
+            ..default()
+        });
+        let e = commands
+            .spawn((
+                Mesh3d(meshes_lib.cyl.clone()),
+                MeshMaterial3d(sm.clone()),
+                Transform::from_xyz(*x, h + 9.0, *z).with_scale(Vec3::new(5.0, 18.0, 5.0)),
+            ))
+            .id();
+        st.steam.push((e, sm, k as f32 * 1.7));
+    }
+
+    // ---------- Трасса «Магеллана»: сорванные контейнеры + гарь ----------
+    for (x, z) in CARGO_TRAIL {
+        let h = terrain.height(x, z);
+        let root = commands.spawn(Transform::from_xyz(x, h, z)).id();
+        commands.entity(root).with_children(|p| {
+            p.spawn((
+                Mesh3d(pod_mesh.clone()),
+                MeshMaterial3d(mats_lib.rust.clone()),
+                Transform::from_xyz(0.0, 1.1, 0.0).with_rotation(Quat::from_rotation_z(1.35)),
+            ));
+            p.spawn((
+                Mesh3d(scorch_mesh.clone()),
+                MeshMaterial3d(mats_lib.scar.clone()),
+                Transform::from_xyz(0.0, 0.05, 0.0).with_scale(Vec3::new(9.0, 1.2, 16.0)),
+            ));
+        });
+    }
+
+    // ---------- Пул следов: 64 подошвы, циклическая перезапись ----------
     for _ in 0..64 {
         let m = materials.add(StandardMaterial {
             base_color: Color::srgba(0.15, 0.14, 0.13, 0.0),
@@ -186,7 +476,7 @@ pub fn poi_world_setup(
     st.ready = true;
 }
 
-/// Обновление POI: мигание маячков, обнаружение, затухание следов.
+/// Обновление POI: мигание огней, пар гейзеров, обнаружение, затухание следов.
 #[allow(clippy::type_complexity)]
 pub fn poi_update(
     game: Res<Game>,
@@ -197,6 +487,7 @@ pub fn poi_update(
     sfx: Res<SfxLib>,
     mut commands: Commands,
     mut q_vis: Query<&mut Visibility>,
+    mut q_t: Query<&mut Transform>,
 ) {
     if !st.ready || !matches!(game.0.screen, Screen::Play) {
         return;
@@ -204,9 +495,12 @@ pub fn poi_update(
     let g = &game.0;
     let t = time.elapsed_secs();
     let dt = time.delta_secs();
-    let p = V2 { x: g.player.pos.x, z: g.player.pos.z };
+    let p = V2 {
+        x: g.player.pos.x,
+        z: g.player.pos.z,
+    };
 
-    // Маячки
+    // Маячки и башня
     for (m, ph, base) in &st.beacon_mats {
         if let Some(mm) = mats.get_mut(m) {
             let b = (t * 2.4 + ph).sin().max(0.0);
@@ -215,9 +509,20 @@ pub fn poi_update(
         }
     }
 
+    // Пар гейзеров: дыхание столбов
+    for (e, m, ph) in &st.steam {
+        if let Some(mm) = mats.get_mut(m) {
+            mm.base_color = Color::srgba(0.9, 0.88, 0.85, 0.14 + 0.10 * (t * 0.7 + ph).sin());
+        }
+        if let Ok(mut tr) = q_t.get_mut(*e) {
+            let s = 1.0 + 0.14 * (t * 0.55 + ph).sin();
+            tr.scale = Vec3::new(5.0 * s, 18.0 * s, 5.0 * s);
+        }
+    }
+
     // Обнаружение
     for i in 0..POI_COUNT {
-        if !st.discovered[i] && p.dist(&st.pos[i]) < 18.0 {
+        if !st.discovered[i] && p.dist(&st.pos[i]) < 20.0 {
             st.discovered[i] = true;
             crate::view::ai::say(&mut ai, t, "poi", 1.0, st.ai_lines[i]);
             if let Some(h) = sfx.map.get(&Snd::Beep) {
@@ -261,7 +566,10 @@ pub fn gait_update(
         st.last_pos = None;
         return;
     }
-    let cur = V2 { x: g.player.pos.x, z: g.player.pos.z };
+    let cur = V2 {
+        x: g.player.pos.x,
+        z: g.player.pos.z,
+    };
     let Some(prev) = st.last_pos else {
         st.last_pos = Some(cur);
         return;
@@ -307,7 +615,7 @@ pub fn marker_lines(g: &Session, st: &PoiState) -> String {
     let mut s = String::new();
     let p = g.player.pos.xz();
     for i in 0..POI_COUNT {
-        if st.discovered[i] || i >= 2 {
+        if st.discovered[i] || i >= 5 {
             let d = p.dist(&st.pos[i]) as u32;
             s.push_str(&format!("◈ {} — {} м\n", st.labels[i], d));
         }
