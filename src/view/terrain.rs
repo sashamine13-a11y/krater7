@@ -172,12 +172,12 @@ pub fn build_terrain(
             // Двухтонные пятна: тёплые и холодные зоны реголита
             let hz = vnoise(x / 240.0, z / 240.0, t.seed ^ 0x62);
             let tint = (hz - 0.5) * 2.0;
-            colors[k] = [
+            colors.push([
                 (l * (1.0 + 0.08 * tint)).max(0.0),
                 l * (1.0 + 0.02 * tint),
                 (l * (1.0 - 0.10 * tint)).max(0.0),
                 1.0,
-            ];
+            ]);
             k += 1;
         }
     }
