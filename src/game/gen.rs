@@ -748,9 +748,9 @@ pub fn generate(seed: u64) -> GeneratedWorld {
         }
         placed
     };
-    rocks += spawn_rock(1.2, 3.8, 80); // средние и мелкие валуны
-    rocks += spawn_rock(5.0, 8.5, 12); // большие камни
-    rocks += spawn_rock(9.0, 14.0, 6); // монолитные скалы
+    rocks += spawn_rock(1.2, 3.8, 640); // средние и мелкие валуны
+    rocks += spawn_rock(5.0, 8.5, 96); // большие камни
+    rocks += spawn_rock(9.0, 14.0, 48); // монолитные скалы
 
     // 9) Каменные врата-арки: две у подножия хребта СВ, одна на лучах «Око»
     let arches: [(f32, f32, f32, f32); 3] = [
@@ -768,7 +768,7 @@ pub fn generate(seed: u64) -> GeneratedWorld {
     // склоны перестают быть «аккуратными», коллизии у камней уже есть
     // Полнокольца у крупных кратеров (r ≥ 38 м)
     for c in terrain.craters.iter().filter(|c| c.r >= 38.0) {
-        let n = ((c.r * TAU) / 11.0) as usize;
+        let n = ((c.r * TAU) / 1.4) as usize;
         for k in 0..n {
             if rng.f32() > 0.62 {
                 continue;
@@ -788,7 +788,7 @@ pub fn generate(seed: u64) -> GeneratedWorld {
     }
     // Редкие камни у средних кратеров (28..38 м)
     for c in terrain.craters.iter().filter(|c| (28.0..38.0).contains(&c.r)) {
-        for _ in 0..5 {
+        for _ in 0..40 {
             let a = rng.range(0.0, TAU);
             let d = c.r * (1.06 + rng.f32() * 0.16);
             let p = V2 {
@@ -804,7 +804,7 @@ pub fn generate(seed: u64) -> GeneratedWorld {
     }
     // Подножия валов-выбросов (хребет СВ и крупные одиночные)
     for m in terrain.mounds.iter().filter(|m| m.h >= 12.0) {
-        let n = ((m.r * TAU) / 13.0) as usize;
+        let n = ((m.r * TAU) / 1.6) as usize;
         for k in 0..n {
             if rng.f32() > 0.55 {
                 continue;
@@ -824,7 +824,7 @@ pub fn generate(seed: u64) -> GeneratedWorld {
     }
     // Кластер выбросов «Око»: камни по ореолу
     if let Some(oc) = terrain.craters.first() {
-        for _ in 0..14 {
+        for _ in 0..112 {
             let a = rng.range(0.0, TAU);
             let d = oc.r * rng.range(1.2, 2.3);
             let p = V2 {
@@ -841,13 +841,13 @@ pub fn generate(seed: u64) -> GeneratedWorld {
 
     // Поля валунов: камни разбросаны группами (по несколько скоплений на дне)
     let fields: [(f32, f32, f32, f32, u32); 7] = [
-        (-520.0, 140.0, 120.0, 1.8, 10),
-        (240.0, -420.0, 150.0, 2.2, 12),
-        (-40.0, 480.0, 110.0, 1.6, 9),
-        (760.0, -220.0, 130.0, 2.0, 10),
-        (-780.0, -420.0, 140.0, 2.4, 11),
-        (420.0, 700.0, 120.0, 1.7, 9),
-        (940.0, 320.0, 110.0, 1.9, 8),
+        (-520.0, 140.0, 120.0, 1.8, 80),
+        (240.0, -420.0, 150.0, 2.2, 96),
+        (-40.0, 480.0, 110.0, 1.6, 72),
+        (760.0, -220.0, 130.0, 2.0, 80),
+        (-780.0, -420.0, 140.0, 2.4, 88),
+        (420.0, 700.0, 120.0, 1.7, 72),
+        (940.0, 320.0, 110.0, 1.9, 64),
     ];
     for (fx, fz, fr, smax, cnt) in fields {
         for _ in 0..cnt {

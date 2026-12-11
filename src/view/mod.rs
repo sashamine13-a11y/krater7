@@ -157,8 +157,10 @@ fn spawn_camera(mut commands: Commands) {
             ..default()
         }),
         DistanceFog {
-            color: Color::srgb(0.0, 0.0, 0.0),
-            falloff: bevy::pbr::FogFalloff::Exponential { density: 0.0004 },
+            // Небольшая дымка: светлый серо-голубой туман (атмосферная
+            // перспектива); далёкие склоны белеют, близкие почти чистые
+            color: Color::srgb(0.45, 0.47, 0.53),
+            falloff: bevy::pbr::FogFalloff::Exponential { density: 0.00085 },
             ..Default::default()
         },
         Transform::from_xyz(100.0, 20.0, 100.0),

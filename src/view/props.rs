@@ -708,7 +708,7 @@ pub fn world_sync(
         terrain.built_seed = game.0.seed;
     }
 
-    // 2) Спавн новых пропсов (до 40 за кадр — без фризов при загрузке)
+    // 2) Спавн новых пропсов (до 250 за кадр — объектов стало в 8 раз больше)
     let mut spawned = 0;
     for obj in &game.0.objects {
         if props.map.contains_key(&obj.id) {
@@ -717,7 +717,7 @@ pub fn world_sync(
         let e = spawn_prop(&mut commands, &meshes, &mats, &game.0.terrain, obj);
         props.map.insert(obj.id, e);
         spawned += 1;
-        if spawned >= 40 {
+        if spawned >= 250 {
             break;
         }
     }
