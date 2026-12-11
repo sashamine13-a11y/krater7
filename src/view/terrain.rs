@@ -1,8 +1,9 @@
-//! Меш кратера: сетка 512×512 над аналитическим рельефом; макроцвет реголита
-//! (ореолы выбросов, лучи «Око», пятна пыли) с запечённым AO (мягкие тени в
-//! подножиях валов без realtime shadowmaps) + детальная текстура-тайл 6 м
-//! с parallax-глубиной (ground_depth.bin + тангенты). За краем карты — кольцо
-//! дальних гор: маскирует обрыв и даёт глубину горизонту.
+//! Меш кратера: сетка 1024×1024 над аналитическим рельефом; макроцвет
+//! реголита (ореолы выбросов, лучи «Око», пятна пыли, рилле, уступы,
+//! трещиноватая сетка, двухтонные пятна) с запечённым AO + детальная
+//! текстура-тайл 6 м с parallax-глубиной (ground_depth.bin + тангенты).
+//! Нормали и наклоны — центральные разности по сетке 6.25 м: микрократеры
+//! и каналы читаются в геометрии.
 
 use bevy::pbr::ParallaxMappingMethod;
 use bevy::prelude::*;
@@ -10,59 +11,43 @@ use bevy::render::mesh::{Indices, Mesh, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
 
 use crate::game::gen::Terrain;
+use crate::game::rng::{smooth, vnoise};
 
 const HALF: f32 = 3200.0;
-const N: usize = 512;
+const N: usize = 1024;
 
-/// Построить и заспавнить меш рельефа и кольцо дальних гор; вернуть сущности.
+/// Построить и заспавнить меш рельефа, вернуть сущность.
 pub fn build_terrain(
     commands: &mut Commands,
     meshes: &mut ResMut<Assets<Mesh>>,
     materials: &mut ResMut<Assets<StandardMaterial>>,
     images: &mut ResMut<Assets<Image>>,
     t: &Terrain,
-) -> (Entity, Entity) {
+) -> Entity {
     let n = N;
     let step = 2.0 * HALF / (n - 1) as f32;
 
-    // Карта высот и склонов для запекания AO и цвета (один проход t.height/grad
-    // вместо повторов во втором цикле)
+    // Проход 1: карта высот (один вызов t.height на вершину — дальше всё
+    // считается из кеша центральными разностями)
     let mut hm = vec![0.0f32; n * n];
-    let mut sl = vec![0.0f32; n * n];
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(n * n);
-    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(n * n);
-    let mut tangents: Vec<[f32; 4]> = Vec::with_capacity(n * n);
-    let mut colors: Vec<[f32; 4]> = Vec::with_capacity(n * n);
     let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(n * n);
-
     for j in 0..n {
         for i in 0..n {
             let x = -HALF + i as f32 * step;
             let z = -HALF + j as f32 * step;
             let y = t.height(x, z);
             hm[j * n + i] = y;
-            let g = t.grad(x, z);
-            let slope = (g.x * g.x + g.z * g.z).sqrt();
-            sl[j * n + i] = slope;
-            let nlen = (g.x * g.x + 1.0 + g.z * g.z).sqrt().max(1e-6);
             positions.push([x, y, z]);
-            normals.push([-g.x / nlen, 1.0 / nlen, -g.z / nlen]);
-            // Тангент вдоль +u ( мировая +x): нужен шейдеру для parallax-глубины.
-            // Битангент = w × cross(N, T) должен смотреть в +z (направление +v) → w = −1
-            let tl = (1.0 + g.x * g.x).sqrt().max(1e-6);
-            tangents.push([1.0 / tl, g.x / tl, 0.0, -1.0]);
             uvs.push([i as f32 / (n - 1) as f32, j as f32 / (n - 1) as f32]);
-
-            // Запечённое AO добавим после первого прохода — место под цвет
-            colors.push([0.0, 0.0, 0.0, 1.0]);
         }
     }
 
-    // Запекание AO по карте высот: 16 направлений × 14 шагов (9..218 м).
-    // Затенение там, где соседние точки выше (подножия валов, стенки кратеров);
-    // дно кратера остаётся светлым — небо над ним открыто.
-    const DIRS: usize = 16;
-    const STEPS: usize = 14;
+    // Запекание AO по карте высот: 14 направлений × 12 шагов (8..176 м).
+    // Затенение там, где соседние точки выше (подножия валов, стенки кратеров,
+    // бровки рилле); дно кратера остаётся светлым — небо над ним открыто.
+    const DIRS: usize = 14;
+    const STEPS: usize = 12;
     let mut ao = vec![1.0f32; n * n];
     for j in 0..n {
         for i in 0..n {
@@ -72,7 +57,7 @@ pub fn build_terrain(
                 let a = (d as f32 / DIRS as f32) * std::f32::consts::TAU;
                 let (ca, sa) = (a.cos(), a.sin());
                 let mut o = 0.0f32;
-                let mut dr = step * 0.7;
+                let mut dr = step * 1.3;
                 for _s in 0..STEPS {
                     let fi = i as f32 + ca * dr / step;
                     let fj = j as f32 + sa * dr / step;
@@ -82,9 +67,9 @@ pub fn build_terrain(
                     }
                     let dh = hm[jj as usize * n + ii as usize] - h0;
                     if dh > 0.0 {
-                        o = o.max((dh / (dr * 0.30)).min(1.0) * (1.0 - dr / 220.0).max(0.0));
+                        o = o.max((dh / (dr * 0.30)).min(1.0) * (1.0 - dr / 190.0).max(0.0));
                     }
-                    dr *= 1.28;
+                    dr *= 1.32;
                 }
                 occ += o;
             }
@@ -92,17 +77,43 @@ pub fn build_terrain(
         }
     }
 
-    // Макроцвет реголита — не повторяется по карте (против тильности тайла):
-    // светлые ореолы выбросов вокруг кратеров, тёмное дно, лучи от «Око»,
-    // крупно-пятнистая пыль; склоны темнее, нарастающая с высотой светлость;
-    // затем всё умножается на запечённое AO
+    // Проход 2: нормали/тангенты из сетки + макроцвет реголита.
+    // Цвет не повторяется по карте (против тильности тайла): ореолы выбросов,
+    // лучи «Око», пыль, тени рилле и уступов, трещиноватая сетка, тёплые и
+    // холодные пятна реголита; всё умножается на запечённое AO.
+    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(n * n);
+    let mut tangents: Vec<[f32; 4]> = Vec::with_capacity(n * n);
+    let mut colors: Vec<[f32; 4]> = Vec::with_capacity(n * n);
     let mut k = 0usize;
     for j in 0..n {
         for i in 0..n {
             let x = -HALF + i as f32 * step;
             let z = -HALF + j as f32 * step;
             let y = hm[j * n + i];
-            let slope = sl[j * n + i];
+
+            // Центральные разности по кешу высот (на краях — односторонние)
+            let gx = if i > 0 && i + 1 < n {
+                (hm[j * n + i + 1] - hm[j * n + i - 1]) / (2.0 * step)
+            } else if i > 0 {
+                (hm[j * n + i] - hm[j * n + i - 1]) / step
+            } else {
+                (hm[j * n + i + 1] - hm[j * n + i]) / step
+            };
+            let gz = if j > 0 && j + 1 < n {
+                (hm[(j + 1) * n + i] - hm[(j - 1) * n + i]) / (2.0 * step)
+            } else if j > 0 {
+                (hm[j * n + i] - hm[(j - 1) * n + i]) / step
+            } else {
+                (hm[(j + 1) * n + i] - hm[j * n + i]) / step
+            };
+            let slope = (gx * gx + gz * gz).sqrt();
+            let nlen = (gx * gx + 1.0 + gz * gz).sqrt().max(1e-6);
+            normals.push([-gx / nlen, 1.0 / nlen, -gz / nlen]);
+            // Тангент вдоль +u (мировая +x) для parallax; битангент
+            // B = w × cross(N, T) должен смотреть в +z → w = −1
+            let tl = (1.0 + gx * gx).sqrt().max(1e-6);
+            tangents.push([1.0 / tl, gx / tl, 0.0, -1.0]);
+
             let mut l = 0.185f32;
             for c in &t.craters {
                 let d = ((x - c.x).powi(2) + (z - c.z).powi(2)).sqrt();
@@ -123,15 +134,50 @@ pub fn build_terrain(
                 }
                 l += 0.06 * ray * (1.0 - d / 1100.0).clamp(0.0, 1.0);
             }
-            let dust = crate::game::rng::vnoise(x / 180.0, z / 180.0, t.seed ^ 0x50);
+            // Рилле: тёмное дно канала, светлые бровки
+            for r in &t.rilles {
+                let (d, ef) = t.rille_dist(r, x, z);
+                if d < r.w * 1.7 && ef > 0.0 {
+                    let u = d / r.w;
+                    if u < 1.0 {
+                        l -= 0.05 * (1.0 - u * u) * ef;
+                    } else {
+                        l += 0.018 * (-(u - 1.18).powi(2) / 0.10).exp() * ef;
+                    }
+                }
+            }
+            // Уступы: тень на нижней стороне, светлее верхняя кромка
+            for s in &t.scarps {
+                let (side, ef) = t.scarp_side(s, x, z);
+                if ef > 0.003 {
+                    let k = (side / 20.0).clamp(-1.0, 1.0);
+                    l -= 0.045 * (1.0 - (k * 0.5 + 0.5)) * ef * 0.9;
+                    l += 0.02 * smooth(k) * ef;
+                }
+            }
+            let dust = vnoise(x / 180.0, z / 180.0, t.seed ^ 0x50);
             l += (dust - 0.5) * 0.06;
+            // Трещиноватая сетка реголита (тонкая тёмная паутина)
+            let cr = vnoise(x / 13.0, z / 13.0, t.seed ^ 0x61);
+            let ridge = 1.0 - (2.0 * cr - 1.0).abs();
+            if ridge > 0.80 {
+                l -= 0.022 * (ridge - 0.80) / 0.20;
+            }
             let shade = crate::game::rng::hash2((x * 0.5) as i64, (z * 0.5) as i64, t.seed);
             l += 0.04 * shade;
             l -= (slope * 0.05).min(0.06);
             l += (y * 0.00012).clamp(0.0, 0.05);
             l *= ao[k];
             let l = l.clamp(0.05, 0.42);
-            colors[k] = [l, l * 1.01, l * 1.05, 1.0];
+            // Двухтонные пятна: тёплые и холодные зоны реголита
+            let hz = vnoise(x / 240.0, z / 240.0, t.seed ^ 0x62);
+            let tint = (hz - 0.5) * 2.0;
+            colors[k] = [
+                (l * (1.0 + 0.08 * tint)).max(0.0),
+                l * (1.0 + 0.02 * tint),
+                (l * (1.0 - 0.10 * tint)).max(0.0),
+                1.0,
+            ];
             k += 1;
         }
     }
@@ -156,11 +202,9 @@ pub fn build_terrain(
     mesh.insert_indices(Indices::U32(indices));
 
     // Детальная текстура реголита (numpy-шум: зерно, камешки, трещины,
-    // микрократеры) тайлом 6 м поверх макроцвета вершин; mip-цепочка +
-    // анизотропия внутри Image убирают мерцание вдали. ground_depth.bin —
-    // та же геометрия в виде высот (белый = низ, чёрный = верх): параллакс
-    // смещает UV под перспективой — камешки и трещины получают объём вблизи.
-    // 0.04 × тайл 6 м ≈ 0.24 м полного хода глубины.
+    // микрократеры) тайлом 6 м поверх макроцвета вершин; ground_depth.bin —
+    // та же геометрия в виде высот: параллакс смещает UV под перспективой,
+    // камешки и трещины получают объём вблизи (0.04 × 6 м ≈ 0.24 м хода).
     let ground = crate::view::props::tex_from_raw(
         include_bytes!("../../assets/textures/ground_detail.bin"),
         512,
@@ -183,82 +227,8 @@ pub fn build_terrain(
         metallic: 0.0,
         ..default()
     });
-    let terrain_e = commands
+
+    commands
         .spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mat), Name::new("terrain")))
-        .id();
-
-    let horizon_e = commands
-        .spawn((
-            Mesh3d(meshes.add(horizon_mesh(t))),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                unlit: true,
-                fog_enabled: false,
-                cull_mode: None,
-                ..default()
-            })),
-            Name::new("horizon_ridge"),
-        ))
-        .id();
-
-    (terrain_e, horizon_e)
-}
-
-/// Кольцо дальних гор за краем карты (3260..5900 м, игрок ограничен 2492 м):
-/// силуэт хребта по 144 сегментам — гребень из value-noise, склоны к базовому
-/// плато с обеих сторон. Нерушимое: полная геометрия рисуется изнутри.
-fn horizon_mesh(t: &Terrain) -> Mesh {
-    const SEG: usize = 144;
-    const R0: f32 = HALF + 60.0;
-    const R1: f32 = 3900.0;
-    const R2: f32 = 5900.0;
-    const TAU: f32 = std::f32::consts::TAU;
-
-    let mut pos: Vec<[f32; 3]> = Vec::with_capacity((SEG + 1) * 3);
-    let mut nor: Vec<[f32; 3]> = Vec::with_capacity((SEG + 1) * 3);
-    let mut col: Vec<[f32; 4]> = Vec::with_capacity((SEG + 1) * 3);
-    let mut peak_h: Vec<f32> = Vec::with_capacity(SEG + 1);
-
-    for s in 0..=SEG {
-        let a = s as f32 / SEG as f32 * TAU;
-        let (dx, dz) = (a.cos(), a.sin());
-        // высота гребня: две октавы шума по координатам кольца (бесшовный wrap)
-        let n1 = crate::game::rng::vnoise(dx * 2600.0, dz * 2600.0, 0x50AA_0001);
-        let n2 = crate::game::rng::vnoise(dx * 6100.0, dz * 6100.0, 0x50AA_0002);
-        let peak = 150.0 + (n1 - 0.5) * 2.0 * 240.0 + (n2 - 0.5) * 2.0 * 70.0;
-        let peak = peak.max(60.0);
-        peak_h.push(peak);
-        let r1 = R1 + (n2 - 0.5) * 700.0;
-        let y0 = t.height(dx * R0, dz * R0);
-        let y2 = t.height(dx * R2, dz * R2);
-        // светлость: базовое плато темнее, гребни чуть светлее и холоднее
-        let lb = 0.062 + (n1 - 0.5) * 0.016;
-        let lr = lb + peak / 500.0 * 0.045 + 0.018;
-        pos.push([dx * R0, y0 - 4.0, dz * R0]); // чуть утоплен под меш рельефа
-        pos.push([dx * r1, y0 + peak, dz * r1]);
-        pos.push([dx * R2, y2 + peak * 0.22, dz * R2]);
-        for (l, k) in [(lb, 1.0f32), (lr, 1.06f32), (lb + 0.02, 1.1f32)] {
-            let c = (l * k).max(0.0);
-            col.push([c * 0.92, c * 0.99, c * 1.16, 1.0]);
-            nor.push([-dx, 0.3, -dz]);
-        }
-    }
-
-    let mut idx: Vec<u32> = Vec::with_capacity(SEG * 12);
-    for s in 0..SEG {
-        let a = (s * 3) as u32;
-        let b = a + 1;
-        let c = a + 2;
-        let a2 = ((s + 1) * 3) as u32;
-        let b2 = a2 + 1;
-        let c2 = a2 + 2;
-        idx.extend_from_slice(&[a, b, b2, a, b2, a2, b, c, c2, b, c2, b2]);
-    }
-
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
-    mesh.insert_indices(Indices::U32(idx));
-    mesh
+        .id()
 }

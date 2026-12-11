@@ -25,6 +25,32 @@ pub struct Mound {
     pub h: f32,
 }
 
+/// Рилле — извилистый канал на дне (классическая форма лунного рельефа):
+/// осевая линия от (x, z) по азимуту ang, длина len, ширина w, глубина depth,
+/// синусоидальное меандрирование амплитудой meander и частотой freq.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Rille {
+    pub x: f32,
+    pub z: f32,
+    pub ang: f32,
+    pub len: f32,
+    pub w: f32,
+    pub depth: f32,
+    pub meander: f32,
+    pub freq: f32,
+}
+
+/// Уступ-разлом: линия, вдоль которой дно поднимается на drop метров
+/// (переход шириной ~20 м, концы затухают).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Scarp {
+    pub x: f32,
+    pub z: f32,
+    pub ang: f32,
+    pub len: f32,
+    pub drop: f32,
+}
+
 /// Аналитический рельеф: чаша кратера + глобальная кривизна + шум дна +
 /// мелкие кратеры + валы + локально ровная посадочная зона.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -35,6 +61,12 @@ pub struct Terrain {
     pub rim_h: f32,    // высота кромки (~420 м)
     pub craters: Vec<Depress>,
     pub mounds: Vec<Mound>,
+    /// Извилистые каналы на дне.
+    pub rilles: Vec<Rille>,
+    /// Уступы-разломы.
+    pub scarps: Vec<Scarp>,
+    /// Бугристые зоны (Depress: r — радиус, d — амплитуда бугров, м).
+    pub bumps: Vec<Depress>,
     pub planet_az: f32, // азимут планеты в небе (рад)
     pub flat_x: f32,    // центр ровной посадочной зоны
     pub flat_z: f32,
@@ -90,6 +122,18 @@ impl Terrain {
             Depress { x: 700.0, z: 40.0, r: 9.0, d: 1.5 },
             Depress { x: -620.0, z: -320.0, r: 13.0, d: 2.2 },
             Depress { x: 460.0, z: 660.0, r: 12.0, d: 2.0 },
+            // Цепочки вторичных кратеров (выбросы крупных ударов)
+            Depress { x: -80.0, z: 320.0, r: 12.0, d: 2.0 },
+            Depress { x: -20.0, z: 355.0, r: 9.0, d: 1.5 },
+            Depress { x: 40.0, z: 390.0, r: 11.0, d: 1.9 },
+            Depress { x: 100.0, z: 425.0, r: 8.0, d: 1.4 },
+            Depress { x: 160.0, z: 460.0, r: 10.0, d: 1.6 },
+            Depress { x: 640.0, z: 420.0, r: 10.0, d: 1.7 },
+            Depress { x: 595.0, z: 450.0, r: 8.0, d: 1.3 },
+            Depress { x: 550.0, z: 480.0, r: 11.0, d: 1.8 },
+            Depress { x: 505.0, z: 510.0, r: 7.0, d: 1.2 },
+            Depress { x: 460.0, z: 540.0, r: 9.0, d: 1.5 },
+            Depress { x: 415.0, z: 570.0, r: 8.0, d: 1.3 },
         ];
         let mounds = vec![
             // Хребет на СВ — линия из четырёх валов
@@ -111,6 +155,24 @@ impl Terrain {
             rim_h: 420.0,
             craters,
             mounds,
+            rilles: vec![
+                // «Синус» — большой меандрирующий канал западнее центра дна
+                Rille { x: -150.0, z: -150.0, ang: -0.6, len: 520.0, w: 9.0, depth: 2.4, meander: 26.0, freq: 0.022 },
+                // Малый канал на севере
+                Rille { x: 150.0, z: 620.0, ang: 2.6, len: 380.0, w: 6.0, depth: 1.6, meander: 18.0, freq: 0.03 },
+            ],
+            scarps: vec![
+                // Разлом на западе дна — ступень высотой 7 м
+                Scarp { x: -900.0, z: -50.0, ang: 1.35, len: 700.0, drop: 7.0 },
+                // Малый уступ на юго-востоке
+                Scarp { x: 500.0, z: 850.0, ang: 0.4, len: 300.0, drop: 4.0 },
+            ],
+            bumps: vec![
+                Depress { x: 0.0, z: -400.0, r: 260.0, d: 1.3 },
+                Depress { x: 700.0, z: 150.0, r: 220.0, d: 1.0 },
+                Depress { x: -350.0, z: 750.0, r: 200.0, d: 0.9 },
+                Depress { x: 1000.0, z: -800.0, r: 180.0, d: 1.1 },
+            ],
             planet_az: 2.1,
             flat_x: 820.0,
             flat_z: -540.0,
@@ -165,7 +227,59 @@ impl Terrain {
             let d = ((x - m.x).powi(2) + (z - m.z).powi(2)).sqrt();
             h += m.h * (-2.2 * d * d / (m.r * m.r)).exp();
         }
+        // Рилле: канал с приподнятыми бровками
+        for r in &self.rilles {
+            let (d, ef) = self.rille_dist(r, x, z);
+            if d < r.w * 1.7 && ef > 0.0 {
+                let u = d / r.w;
+                let ch = (1.0 - u * u).max(0.0);
+                h -= r.depth * ch.powf(1.3) * ef;
+                h += r.depth * 0.16 * (-(u - 1.18).powi(2) / 0.10).exp() * ef;
+            }
+        }
+        // Уступы-разломы: ступень с плавным переходом ~20 м
+        for s in &self.scarps {
+            let (side, ef) = self.scarp_side(s, x, z);
+            if ef > 0.003 {
+                let k = (side / 20.0).clamp(-1.0, 1.0);
+                h += s.drop * smooth(k * 0.5 + 0.5) * ef;
+            }
+        }
+        // Бугристые зоны: мелкое волнение рельефа
+        for b in &self.bumps {
+            let d = ((x - b.x).powi(2) + (z - b.z).powi(2)).sqrt();
+            let m = (1.0 - (d / b.r).powi(2)).max(0.0);
+            if m > 0.0 {
+                let n = vnoise(x / 21.0, z / 21.0, self.seed ^ 0xB0);
+                h += (n - 0.5) * 2.0 * b.d * m;
+            }
+        }
         h
+    }
+
+    /// Расстояние до осевой линии рилле (м) и затухание на её концах (0..1).
+    pub fn rille_dist(&self, r: &Rille, x: f32, z: f32) -> (f32, f32) {
+        let dx = x - r.x;
+        let dz = z - r.z;
+        let (ca, sa) = (r.ang.cos(), r.ang.sin());
+        let t = (dx * ca + dz * sa).clamp(0.0, r.len);
+        let cx = r.x + ca * t - sa * r.meander * (t * r.freq).sin();
+        let cz = r.z + sa * t + ca * r.meander * (t * r.freq).sin();
+        let d = ((x - cx).powi(2) + (z - cz).powi(2)).sqrt();
+        let ef = ((r.len - t) / (r.len * 0.12)).clamp(0.0, 1.0).min((t / (r.len * 0.08)).clamp(0.0, 1.0));
+        (d, ef)
+    }
+
+    /// Знаковая перпендикулярная дистанция до линии уступа (м) и затухание
+    /// на её концах (0..1).
+    pub fn scarp_side(&self, s: &Scarp, x: f32, z: f32) -> (f32, f32) {
+        let dx = x - s.x;
+        let dz = z - s.z;
+        let (ca, sa) = (s.ang.cos(), s.ang.sin());
+        let t = dx * ca + dz * sa;
+        let side = -dx * sa + dz * ca;
+        let ef = ((s.len * 0.5 - t.abs()) / 50.0).clamp(0.0, 1.0);
+        (side, ef)
     }
 
     fn fbm(&self, x: f32, z: f32) -> f32 {
@@ -721,6 +835,36 @@ pub fn generate(seed: u64) -> GeneratedWorld {
                 continue;
             }
             let size = rng.range(0.8, 2.6);
+            push_obj(&mut objs, &mut next_id, ObjKind::Rock { size }, p, rng.range(0.0, TAU), size);
+        }
+    }
+
+    // Поля валунов: камни разбросаны группами (по несколько скоплений на дне)
+    let fields: [(f32, f32, f32, f32, u32); 7] = [
+        (-520.0, 140.0, 120.0, 1.8, 10),
+        (240.0, -420.0, 150.0, 2.2, 12),
+        (-40.0, 480.0, 110.0, 1.6, 9),
+        (760.0, -220.0, 130.0, 2.0, 10),
+        (-780.0, -420.0, 140.0, 2.4, 11),
+        (420.0, 700.0, 120.0, 1.7, 9),
+        (940.0, 320.0, 110.0, 1.9, 8),
+    ];
+    for (fx, fz, fr, smax, cnt) in fields {
+        for _ in 0..cnt {
+            let a = rng.range(0.0, TAU);
+            let d = fr * rng.f32().sqrt();
+            let p = V2 {
+                x: fx + a.cos() * d,
+                z: fz + a.sin() * d,
+            };
+            if p.len() > terrain.floor_r - 110.0 || terrain.slope(p.x, p.z) > 0.55 {
+                continue;
+            }
+            let df = ((p.x - terrain.flat_x).powi(2) + (p.z - terrain.flat_z).powi(2)).sqrt();
+            if df < terrain.flat_r + 20.0 {
+                continue; // не тащим валуны в посадочную зону
+            }
+            let size = rng.range(0.4, smax);
             push_obj(&mut objs, &mut next_id, ObjKind::Rock { size }, p, rng.range(0.0, TAU), size);
         }
     }

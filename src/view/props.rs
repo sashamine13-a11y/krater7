@@ -311,11 +311,10 @@ pub struct PropMap {
     pub map: HashMap<u32, Entity>,
 }
 
-/// Состояние меша рельефа и кольца дальних гор.
+/// Состояние меша рельефа.
 #[derive(Resource, Default)]
 pub struct TerrainState {
     pub entity: Option<Entity>,
-    pub horizon: Option<Entity>,
     pub built_seed: u64,
 }
 
@@ -695,21 +694,17 @@ pub fn world_sync(
     mut img_assets: ResMut<Assets<Image>>,
     mut vis_q: Query<(&mut Visibility, &mut InheritedVisibility)>,
 ) {
-    // 1) Смена мира: пересборка рельефа и дальнего плана
+    // 1) Смена мира: пересборка рельефа
     if terrain.built_seed != game.0.seed {
         if let Some(e) = terrain.entity.take() {
             commands.entity(e).despawn();
         }
-        if let Some(h) = terrain.horizon.take() {
-            commands.entity(h).despawn();
-        }
         for (_, e) in props.map.drain() {
             commands.entity(e).despawn();
         }
-        let (e, h) =
+        let e =
             crate::view::terrain::build_terrain(&mut commands, &mut mesh_assets, &mut mat_assets, &mut img_assets, &game.0.terrain);
         terrain.entity = Some(e);
-        terrain.horizon = Some(h);
         terrain.built_seed = game.0.seed;
     }
 
