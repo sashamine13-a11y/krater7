@@ -134,8 +134,10 @@ pub fn build_terrain(
                 }
                 l += 0.06 * ray * (1.0 - d / 1100.0).clamp(0.0, 1.0);
             }
-            // Рилле: тёмное дно канала, светлые бровки
-            for r in &t.rilles {
+            // Осадочная стратификация стен каньона: горизонтальные слои
+            // по абсолютной высоте (слои отложений — горизонтальны)
+            let mut tint_bias = 0.0f32;
+            for (ri, r) in t.rilles.iter().enumerate() {
                 let (d, ef) = t.rille_dist(r, x, z);
                 if d < r.w * 1.7 && ef > 0.0 {
                     let u = d / r.w;
@@ -143,6 +145,12 @@ pub fn build_terrain(
                         l -= 0.05 * (1.0 - u * u) * ef;
                     } else {
                         l += 0.018 * (-(u - 1.18).powi(2) / 0.10).exp() * ef;
+                    }
+                    if u > 0.45 && u < 1.7 {
+                        let wall = ef * smooth((u - 0.45) / 0.30) * (1.0 - smooth((u - 1.35) / 0.35));
+                        let band = (y * 0.85 + ri as f32 * 2.3).sin();
+                        l -= 0.035 * band * wall;
+                        l -= 0.02 * ((y * 0.85 + ri as f32 * 2.3 + 1.6).sin()) * wall;
                     }
                 }
             }
@@ -153,6 +161,16 @@ pub fn build_terrain(
                     let k = (side / 20.0).clamp(-1.0, 1.0);
                     l -= 0.045 * (1.0 - (k * 0.5 + 0.5)) * ef * 0.9;
                     l += 0.02 * smooth(k) * ef;
+                }
+            }
+            // Гейзеры: белые соляные ободки и охристые пятна у устьев
+            for (vx, vz) in crate::game::gen::GEYSER_VENTS {
+                let d = ((x - vx).powi(2) + (z - vz).powi(2)).sqrt();
+                if d < 11.0 {
+                    let ring = (0.5 + 0.5 * (d * 1.55).sin()) * (1.0 - d / 11.0);
+                    l += 0.055 * ring;
+                    l += 0.05 * (-(d * d) / 7.0).exp();
+                    tint_bias += 1.6 * (-(d * d) / 22.0).exp();
                 }
             }
             let dust = vnoise(x / 180.0, z / 180.0, t.seed ^ 0x50);
@@ -171,7 +189,7 @@ pub fn build_terrain(
             let l = l.clamp(0.05, 0.42);
             // Двухтонные пятна: тёплые и холодные зоны реголита
             let hz = vnoise(x / 240.0, z / 240.0, t.seed ^ 0x62);
-            let tint = (hz - 0.5) * 2.0;
+            let tint = ((hz - 0.5) * 2.0 + tint_bias).clamp(-2.0, 2.0);
             colors.push([
                 (l * (1.0 + 0.08 * tint)).max(0.0),
                 l * (1.0 + 0.02 * tint),

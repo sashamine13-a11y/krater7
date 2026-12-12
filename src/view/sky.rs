@@ -207,6 +207,9 @@ pub struct SkyRefs {
     /// Вспышка на лимбе Ардана (редкие выбросы на краю диска).
     pub limb_flare: Entity,
     pub limb_flare_mat: Handle<StandardMaterial>,
+    /// Дрейфующая пыль у земли: признаки ветра и объёма воздуха.
+    pub dust: Vec<Entity>,
+    pub dust_off: Vec<Vec3>,
 }
 
 /// Видимые метеоры в небе (во время предупреждения/обстрела потока).
@@ -232,6 +235,30 @@ pub fn sky_setup(
     settings: Res<Settings>,
 ) {
     let planet_tex = images.add(planet_texture());
+    // пыль: 140 крошечных незатеняемых квads, дрейфуют вокруг камеры
+    let dust_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.95, 0.88, 0.76, 0.13),
+        unlit: true,
+        fog_enabled: false,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let dust_plane = meshes.add(Plane3d::default().mesh().size(0.07, 0.07));
+    let mut dust_ents = Vec::new();
+    let mut dust_off = Vec::new();
+    for k in 0..140 {
+        let e = commands.spawn((
+            Mesh3d(dust_plane.clone()),
+            MeshMaterial3d(dust_mat.clone()),
+            Transform::from_xyz(0.0, -1000.0, 0.0),
+        )).id();
+        dust_ents.push(e);
+        dust_off.push(Vec3::new(
+            crate::game::rng::hash2(k as i64, 11, 0xD0) as f32 * 44.0 - 22.0,
+            0.4 + crate::game::rng::hash2(k as i64, 12, 0xD0) as f32 * 2.6,
+            crate::game::rng::hash2(k as i64, 13, 0xD0) as f32 * 44.0 - 22.0,
+        ));
+    }
 
     // Планета: гладкая сфера 128×64 сегментов — при угловом размере ≈48° силуэт ровный
     let planet_mesh = meshes.add(
@@ -427,6 +454,8 @@ pub fn sky_setup(
         fill,
         limb_flare,
         limb_flare_mat: flare_mat,
+        dust: dust_ents,
+        dust_off,
     });
 }
 
@@ -461,6 +490,20 @@ pub fn sky_update(
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     let cam = game.eye_pos_vec3();
+    let h = game.0.hour();
+    // дрейф пыли: медленный снос по ветру + вертикальное дыхание
+    let tt = game.0.time_s * 0.35;
+    for (k, e) in sky.dust.iter().enumerate() {
+        let off = sky.dust_off[k];
+        if let Ok(mut tr) = q.get_mut(*e) {
+            let wob = (tt * 0.9 + k as f32 * 2.7).sin() * 0.6;
+            tr.translation = Vec3::new(
+                cam.x + off.x + (tt * 0.5 + k as f32).sin() * 3.0,
+                cam.y + off.y * 0.4 + wob * 0.3,
+                cam.z + off.z + (tt * 0.4 + k as f32 * 1.3).cos() * 3.0,
+            );
+        }
+    }
     let h = game.0.hour();
     // Затмение Ардана: свет и окружение гаснут в окне 12:30–14:00
     let ec = eclipse_factor(h);

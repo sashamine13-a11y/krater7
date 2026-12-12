@@ -70,7 +70,7 @@ const POI_LINES: [&str; POI_COUNT] = [
 
 /// Абсолютные координаты декораций вне списка POI.
 const PAD_POS: (f32, f32) = (820.0, -540.0); // площадка М-9 (спавн)
-const GEYSER_VENTS: [(f32, f32); 4] = [(700.0, 150.0), (712.0, 172.0), (742.0, 108.0), (688.0, 58.0)];
+const GEYSER_VENTS: [(f32, f32); 4] = crate::game::gen::GEYSER_VENTS;
 const CARGO_TRAIL: [(f32, f32); 4] = [(330.0, -35.0), (365.0, -28.0), (400.0, -22.0), (430.0, -24.0)];
 
 /// Спавн сет-писов и пула следов (Startup, после meshlib/matlib).
@@ -137,6 +137,20 @@ pub fn poi_world_setup(
                         Transform::from_xyz(-1.3, 1.0, 0.2)
                             .with_rotation(Quat::from_rotation_z(0.30)),
                     ));
+                    // юбка теплозащиты у основания + жаровой след сопла
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl.clone()),
+                        MeshMaterial3d(mats_lib.rust.clone()),
+                        Transform::from_xyz(-0.5, 0.28, 0.1)
+                            .with_rotation(Quat::from_rotation_z(0.30))
+                            .with_scale(Vec3::new(2.9, 0.18, 2.9)),
+                    ));
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl.clone()),
+                        MeshMaterial3d(mats_lib.scar.clone()),
+                        Transform::from_xyz(-1.75, 0.06, 0.28)
+                            .with_scale(Vec3::new(1.7, 0.05, 1.7)),
+                    ));
                     for k in 0..3 {
                         let a = k as f32 / 3.0 * std::f32::consts::TAU;
                         p.spawn((
@@ -147,6 +161,13 @@ pub fn poi_world_setup(
                                     Quat::from_rotation_y(-a) * Quat::from_rotation_x(0.5),
                                 )
                                 .with_scale(Vec3::new(0.3, 3.4, 0.3)),
+                        ));
+                        // контактный диск опоры: плита в реголите
+                        p.spawn((
+                            Mesh3d(meshes_lib.cyl.clone()),
+                            MeshMaterial3d(mats_lib.metal_dark.clone()),
+                            Transform::from_xyz(a.cos() * 3.1, 0.07, a.sin() * 3.1)
+                                .with_scale(Vec3::new(2.0, 0.05, 2.0)),
                         ));
                     }
                 });
@@ -179,6 +200,21 @@ pub fn poi_world_setup(
                             .with_rotation(Quat::from_rotation_z(0.10))
                             .with_scale(Vec3::new(1.0, 0.7, 1.05)),
                     ));
+                    // мачта-антенна со штырём + багажная рама на корпусе
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl_thin.clone()),
+                        MeshMaterial3d(mats_lib.antenna.clone()),
+                        Transform::from_xyz(0.25, 2.25, -0.5)
+                            .with_rotation(Quat::from_rotation_z(-0.18))
+                            .with_scale(Vec3::new(1.0, 1.5, 1.0)),
+                    ));
+                    for wz in [-0.35f32, 0.0, 0.35] {
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.metal_dark.clone()),
+                            Transform::from_xyz(-0.6, 1.42, wz).with_scale(Vec3::new(1.7, 0.06, 0.09)),
+                        ));
+                    }
                     p.spawn((
                         Mesh3d(meshes_lib.box_.clone()),
                         MeshMaterial3d(mats_lib.glass.clone()),
@@ -295,6 +331,23 @@ pub fn poi_world_setup(
                         MeshMaterial3d(mats_lib.metal_dark.clone()),
                         Transform::from_xyz(0.0, 48.2, 0.0).with_scale(Vec3::new(2.6, 2.6, 2.6)),
                     ));
+                    // ограждение платформы: 8 стоек + верхнее кольцо
+                    for k in 0..8 {
+                        let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                        let (rx, rz) = (a.cos() * 2.0, a.sin() * 2.0);
+                        p.spawn((
+                            Mesh3d(meshes_lib.cyl_thin.clone()),
+                            MeshMaterial3d(rail.clone()),
+                            Transform::from_xyz(rx, 46.55, rz).with_scale(Vec3::new(1.0, 1.3, 1.0)),
+                        ));
+                        p.spawn((
+                            Mesh3d(meshes_lib.cyl_thin.clone()),
+                            MeshMaterial3d(rail.clone()),
+                            Transform::from_xyz(rx * 0.92, 47.05, rz * 0.92)
+                                .with_rotation(Quat::from_rotation_y(-a))
+                                .with_scale(Vec3::new(0.55, 0.07, 0.07)),
+                        ));
+                    }
                     p.spawn((
                         Mesh3d(tip_mesh.clone()),
                         MeshMaterial3d(mats_lib.metal_light.clone()),
@@ -355,7 +408,7 @@ pub fn poi_world_setup(
                         let broken = k == 5;
                         p.spawn((
                             Mesh3d(meshes_lib.box_.clone()),
-                            MeshMaterial3d(mats_lib.hull_white.clone()),
+                            MeshMaterial3d(mats_lib.dome.clone()),
                             Transform::from_xyz(sx, if broken { 2.2 } else { 4.0 }, sz)
                                 .with_rotation(
                                     Quat::from_rotation_y(-a)
@@ -366,12 +419,12 @@ pub fn poi_world_setup(
                     }
                     p.spawn((
                         Mesh3d(tip_mesh.clone()),
-                        MeshMaterial3d(mats_lib.hull_white.clone()),
+                        MeshMaterial3d(mats_lib.dome.clone()),
                         Transform::from_xyz(18.0, 1.0, -14.0).with_scale(Vec3::new(16.0, 5.0, 16.0)),
                     ));
                     p.spawn((
                         Mesh3d(tip_mesh.clone()),
-                        MeshMaterial3d(mats_lib.hull_white.clone()),
+                        MeshMaterial3d(mats_lib.dome.clone()),
                         Transform::from_xyz(-26.0, 0.6, 20.0).with_scale(Vec3::new(13.0, 4.0, 13.0)),
                     ));
                     p.spawn((
@@ -416,6 +469,16 @@ pub fn poi_world_setup(
                                 .with_rotation(Quat::from_rotation_y(rot))
                                 .with_scale(Vec3::new(2.2, 1.6, 2.2)),
                         ));
+                        // рёбра термофольги по корпусу
+                        for rib in [-0.5f32, 0.0, 0.5] {
+                            p.spawn((
+                                Mesh3d(meshes_lib.cyl_thin.clone()),
+                                MeshMaterial3d(mats_lib.rust.clone()),
+                                Transform::from_xyz(ox, y + rib, oz)
+                                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))
+                                    .with_scale(Vec3::new(2.24, 0.06, 2.24)),
+                            ));
+                        }
                         p.spawn((
                             Mesh3d(panel_mesh.clone()),
                             MeshMaterial3d(mats_lib.solar.clone()),
@@ -451,6 +514,31 @@ pub fn poi_world_setup(
                             .with_scale(Vec3::new(8.0, 2.0, 8.0))
                             .with_rotation(Quat::from_rotation_z(0.4)),
                     ));
+                    // стержень фокуса с облучателем над полузасыпанной тарелкой
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl_thin.clone()),
+                        MeshMaterial3d(mats_lib.antenna.clone()),
+                        Transform::from_xyz(-14.0, 2.4, 6.0)
+                            .with_rotation(Quat::from_rotation_z(0.4))
+                            .with_scale(Vec3::new(1.0, 2.6, 1.0)),
+                    ));
+                    p.spawn((
+                        Mesh3d(meshes_lib.box_.clone()),
+                        MeshMaterial3d(mats_lib.metal_light.clone()),
+                        Transform::from_xyz(-14.0, 3.5, 6.0).with_scale(Vec3::new(0.35, 0.3, 0.35)),
+                    ));
+                    // скрученные панельные осколки вокруг
+                    for (sx, sz, sr) in [(-4.0f32, 14.0f32, 1.1f32), (8.0, -16.0, -0.8), (-20.0, -8.0, 0.5)] {
+                        p.spawn((
+                            Mesh3d(panel_mesh.clone()),
+                            MeshMaterial3d(mats_lib.rust.clone()),
+                            Transform::from_xyz(sx, 0.35, sz)
+                                .with_rotation(
+                                    Quat::from_rotation_y(sr) * Quat::from_rotation_z(1.25),
+                                )
+                                .with_scale(Vec3::new(1.8, 1.0, 0.9)),
+                        ));
+                    }
                     for (ox, oz) in [
                         (10.0, 6.0),
                         (-18.0, 10.0),

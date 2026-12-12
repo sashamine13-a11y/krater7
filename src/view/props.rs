@@ -25,6 +25,8 @@ pub struct MeshLib {
     /// Дисторсиированные валуны (два варианта).
     pub rock1: Handle<Mesh>,
     pub rock2: Handle<Mesh>,
+    pub rock3: Handle<Mesh>,
+    pub rock4: Handle<Mesh>,
 }
 
 /// RGBA-текстура с полной mip-цепочкой, Repeat и анизотропной фильтрацией.
@@ -147,6 +149,56 @@ fn pad_texture() -> Image {
     tex_from_raw(include_bytes!("../../assets/textures/pad.bin"), 512, 512)
 }
 
+/// Панели купола Колумб: радиальные швы, пояса, полоса остекления, потёки.
+fn dome_panels_texture() -> Image {
+    tex_from_raw(include_bytes!("../../assets/textures/dome_panels.bin"), 512, 512)
+}
+
+/// Карта шероховатости обшивки: швы матовые, клёпка блестит, панели 0.45.
+fn hull_rough_texture() -> Image {
+    tex_from_raw(include_bytes!("../../assets/textures/hull_rough.bin"), 512, 512)
+}
+
+/// Осколок породы: вытянутая гранёная плита с сужением кверху.
+fn rock_shard_mesh(seed: u64) -> Mesh {
+    let mut m = Cuboid::new(1.0, 1.0, 1.0).mesh().build();
+    if let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(pos)) =
+        m.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for p in pos.iter_mut() {
+            let t = (p[1] + 0.5).clamp(0.0, 1.0);
+            let taper = 0.35 + 0.65 * t;
+            p[0] *= taper * 0.62;
+            p[2] *= taper * 0.55;
+            p[1] *= 1.9;
+            let wob = ((seed as f32 + p[1] * 7.0).sin()) * 0.14;
+            p[0] += wob * (p[2] * 5.0 + seed as f32).cos() * 0.4;
+        }
+    }
+    m.compute_normals();
+    m.generate_tangents();
+    m
+}
+
+/// Купольный валун: сглаженная икосфера со сквошем по Y.
+fn rock_dome_mesh(seed: u64) -> Mesh {
+    let mut m = Sphere::new(1.0).mesh().ico(3).expect("валидная икосфера");
+    if let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(pos)) =
+        m.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for p in pos.iter_mut() {
+            let d = crate::game::rng::hash2((p[0] * 41.0) as i64, (p[2] * 41.0) as i64, seed);
+            let bump = (d - 0.5) * 0.22;
+            p[0] *= 1.0 + bump;
+            p[1] *= 0.62 * (1.0 + bump * 0.5);
+            p[2] *= 1.0 + bump;
+        }
+    }
+    m.compute_normals();
+    m.generate_tangents();
+    m
+}
+
 /// Нормал-карты моделей (панели/швы/клёпка, рельеф камня, ячейки панелей).
 fn metal_n() -> Image {
     tex_nrm(include_bytes!("../../assets/textures/metal_n.bin"), 512, 512)
@@ -186,6 +238,7 @@ pub struct MatLib {
     pub capsule: Handle<StandardMaterial>,
     pub capsule_accent: Handle<StandardMaterial>,
     pub pad: Handle<StandardMaterial>,
+    pub dome: Handle<StandardMaterial>,
     pub solar: Handle<StandardMaterial>,
     pub o2_stripe: Handle<StandardMaterial>,
     pub synth_body: Handle<StandardMaterial>,
@@ -270,6 +323,8 @@ pub fn build_meshlib(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
         cone: meshes.add(cone_m),
         rock1: meshes.add(rock_mesh(0x5EED_11)),
         rock2: meshes.add(rock_mesh(0x5EED_22)),
+        rock3: meshes.add(rock_shard_mesh(0x5EED_33)),
+        rock4: meshes.add(rock_dome_mesh(0x5EED_44)),
     };
     commands.insert_resource(lib);
 }
@@ -288,6 +343,8 @@ pub fn build_matlib(
     let solar_tex = images.add(solar_texture());
     let solar_n_tex = images.add(solar_n());
     let pad_tex = images.add(pad_texture());
+    let dome_tex = images.add(dome_panels_texture());
+    let hull_rough_tex = images.add(hull_rough_texture());
     let lib = MatLib {
         metal_light: materials.add(StandardMaterial {
             base_color: Color::srgb(0.62, 0.64, 0.68),
@@ -304,11 +361,12 @@ pub fn build_matlib(
             ..default()
         }),
         hull_white: materials.add(StandardMaterial {
+            metallic_roughness_texture: Some(hull_rough_tex.clone()),
+            metallic: 1.0,
+            perceptual_roughness: 1.0,
             base_color: Color::srgb(0.95, 0.95, 0.93),
             base_color_texture: Some(hull_tex.clone()),
             normal_map_texture: Some(hull_n_tex.clone()),
-            perceptual_roughness: 0.52,
-            metallic: 0.3,
             ..default()
         }),
         rust: materials.add(StandardMaterial {
@@ -333,7 +391,7 @@ pub fn build_matlib(
         }),
         silicon: materials.add(StandardMaterial {
             base_color: Color::srgb(0.42, 0.48, 0.58),
-            emissive: LinearRgba::rgb(0.05, 0.07, 0.1),
+            emissive: LinearRgba::rgb(0.10, 0.24, 0.38),
             perceptual_roughness: 0.35,
             metallic: 0.2,
             ..default()
@@ -385,6 +443,13 @@ pub fn build_matlib(
             base_color_texture: Some(pad_tex),
             perceptual_roughness: 0.55,
             metallic: 0.2,
+            ..default()
+        }),
+        dome: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.94, 0.95, 0.97),
+            base_color_texture: Some(dome_tex),
+            perceptual_roughness: 0.42,
+            metallic: 0.25,
             ..default()
         }),
         o2_stripe: materials.add(StandardMaterial {
@@ -744,7 +809,13 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
             };
             e.with_children(|p| {
                 if host {
-                    let rm = if obj.id % 2 == 0 { &meshes.rock1 } else { &meshes.rock2 };
+                    let rv = crate::game::rng::hash2(obj.id as i64, 7, 0x77) as usize % 4;
+                    let rm = match rv {
+                        0 => &meshes.rock1,
+                        1 => &meshes.rock2,
+                        2 => &meshes.rock3,
+                        _ => &meshes.rock4,
+                    };
                     p.spawn((Mesh3d(rm.clone()), MeshMaterial3d(mats.rock.clone()),
                         Transform::from_translation(Vec3::Y * size * 0.5)
                             .with_rotation(Quat::from_rotation_y(crate::game::rng::hash2(obj.id as i64, 9, 0x77) * 6.28))
@@ -768,8 +839,15 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
         ObjKind::Rock { size } => {
             let s = *size;
             e.with_children(|p| {
-                let r1 = if obj.id % 2 == 0 { &meshes.rock1 } else { &meshes.rock2 };
-                let r2 = if obj.id % 2 == 0 { &meshes.rock2 } else { &meshes.rock1 };
+                let rv = crate::game::rng::hash2(obj.id as i64, 7, 0x77) as usize % 4;
+                let pick = |k: usize| match k % 4 {
+                    0 => &meshes.rock1,
+                    1 => &meshes.rock2,
+                    2 => &meshes.rock3,
+                    _ => &meshes.rock4,
+                };
+                let r1 = pick(rv);
+                let r2 = pick(rv + 1);
                 if s < 4.5 {
                     // валун: дисторсия + грань
                     p.spawn((Mesh3d(r1.clone()), MeshMaterial3d(mats.rock.clone()),
