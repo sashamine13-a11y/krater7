@@ -36,6 +36,66 @@ fn rnd01(state: &mut u64) -> f32 {
 
 /// Текстура планеты: полосы, штормовые вихри и шапки (numpy-генерация,
 /// scripts/gen_textures.py; mip-цепочка и Repeat — в tex_from_raw).
+/// Аннулус: кольцо в плоскости XY (u — радиальный параметр 0..1).
+fn ring_mesh(inner: f32, outer: f32, seg: usize) -> Mesh {
+    use bevy::render::render_asset::RenderAssetUsages;
+    let mut pos = Vec::new();
+    let mut uv = Vec::new();
+    let mut nor = Vec::new();
+    let mut idx = Vec::new();
+    for k in 0..=seg {
+        let a = k as f32 / seg as f32 * std::f32::consts::TAU;
+        let (s, c) = a.sin_cos();
+        pos.push([c * inner, s * inner, 0.0]);
+        pos.push([c * outer, s * outer, 0.0]);
+        uv.push([0.0, 0.5]);
+        uv.push([1.0, 0.5]);
+        nor.push([0.0, 0.0, 1.0]);
+        nor.push([0.0, 0.0, 1.0]);
+    }
+    for k in 0..seg {
+        let a = (k * 2) as u32;
+        idx.extend_from_slice(&[a, a + 1, a + 2, a + 1, a + 3, a + 2]);
+    }
+    let mut m = Mesh::new(
+        bevy::render::mesh::PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+    m.insert_indices(bevy::render::mesh::Indices::U32(idx));
+    m
+}
+
+/// Текстура колец: радиальные полосы плотности + щель Кассини.
+fn ring_texture() -> Image {
+    use bevy::render::render_asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let w = 256usize;
+    let mut data = Vec::with_capacity(w * 4);
+    for x in 0..w {
+        let r = x as f32 / (w - 1) as f32;
+        let mut a = 0.55 + 0.45 * (r * 40.0).sin().abs();
+        a *= (r * 9.0).sin().abs() * 0.5 + 0.5;
+        // щель Кассини
+        if (0.62..0.70).contains(&r) {
+            a *= 0.15;
+        }
+        a *= ((r - 0.05) / 0.1).clamp(0.0, 1.0) * ((1.0 - r) / 0.12).clamp(0.0, 1.0).max(0.0);
+        a = a.clamp(0.0, 1.0) * 0.5;
+        let warm = 0.85 + r * 0.15;
+        data.extend_from_slice(&[(warm * 255.0) as u8, (warm * 0.92 * 255.0) as u8, (warm * 0.8 * 255.0) as u8, (a * 255.0) as u8]);
+    }
+    Image::new(
+        Extent3d { width: w as u32, height: 1, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
 fn planet_texture() -> Image {
     crate::view::props::tex_from_raw(include_bytes!("../../assets/textures/planet.bin"), 1024, 512)
 }
@@ -210,6 +270,18 @@ pub struct SkyRefs {
     /// Дрейфующая пыль у земли: признаки ветра и объёма воздуха.
     pub dust: Vec<Entity>,
     pub dust_off: Vec<Vec3>,
+    /// Кольца Ардана: дочерний меш планеты, следует за ней сам.
+    pub ring_mat: Handle<StandardMaterial>,
+    /// Аврора: полоса-сияние ночью.
+    pub aurora: Entity,
+    pub aurora_mat: Handle<StandardMaterial>,
+    /// Дымка горизонта.
+    pub haze: Entity,
+    /// Одиночные метеоры вне потока (2 шт, циклические).
+    pub meteors: [Entity; 2],
+    pub meteor_mats: [Handle<StandardMaterial>; 2],
+    /// Налобная лампа скафандра (ночь).
+    pub lamp: Entity,
 }
 
 /// Видимые метеоры в небе (во время предупреждения/обстрела потока).
@@ -260,6 +332,78 @@ pub fn sky_setup(
         ));
     }
 
+    // Кольца Ардана: плоский диск-аннулус, наклонён к плоскости неба
+    let ring_mesh = ring_mesh(PLANET_RADIUS * 1.45, PLANET_RADIUS * 2.4, 96);
+    let ring_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(images.add(ring_texture())),
+        unlit: true,
+        fog_enabled: false,
+        alpha_mode: AlphaMode::Blend,
+        double_sided: true,
+        ..default()
+    });
+    // Аврора: длинная волнистая полоса на северном горизонте
+    let aurora_mesh = meshes.add(Rectangle::new(5200.0, 620.0));
+    let aurora_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.25, 0.95, 0.6, 0.0),
+        unlit: true,
+        fog_enabled: false,
+        alpha_mode: AlphaMode::Blend,
+        double_sided: true,
+        ..default()
+    });
+    let aurora = commands.spawn((
+        Mesh3d(aurora_mesh),
+        MeshMaterial3d(aurora_mat.clone()),
+        Transform::from_xyz(0.0, -5000.0, 0.0),
+    )).id();
+    // Дымка горизонта: тёплая полоса у земли
+    let haze_mesh = meshes.add(Rectangle::new(6000.0, 90.0));
+    let haze = commands.spawn((
+        Mesh3d(haze_mesh),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(0.82, 0.74, 0.62, 0.04),
+            unlit: true,
+            fog_enabled: false,
+            alpha_mode: AlphaMode::Blend,
+            double_sided: true,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, -5000.0, 0.0),
+    )).id();
+    // Одиночные метеоры: два биллборда-штриха с цикличной альфой
+    let streak_mesh = meshes.add(Rectangle::new(260.0, 7.0));
+    let mut meteor_ents = Vec::new();
+    let mut meteor_mats = Vec::new();
+    for k in 0..2 {
+        let m = materials.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 0.95, 0.85, 0.0),
+            unlit: true,
+            fog_enabled: false,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        });
+        let e = commands.spawn((
+            Mesh3d(streak_mesh.clone()),
+            MeshMaterial3d(m.clone()),
+            Transform::from_xyz(0.0, -5000.0, 0.0),
+        )).id();
+        meteor_ents.push(e);
+        meteor_mats.push(m);
+    }
+    // Налобная лампа: тёплая точка у головы (работает ночью/в бурю)
+    let lamp = commands.spawn((
+        PointLight {
+            intensity: 0.0,
+            range: 17.0,
+            radius: 0.5,
+            color: Color::srgb(1.0, 0.85, 0.6),
+            ..default()
+        },
+        Transform::from_xyz(0.0, -5000.0, 0.0),
+    )).id();
+
     // Планета: гладкая сфера 128×64 сегментов — при угловом размере ≈48° силуэт ровный
     let planet_mesh = meshes.add(
         Sphere::new(PLANET_RADIUS)
@@ -289,6 +433,14 @@ pub fn sky_setup(
             Transform::from_translation(Vec3::new(0.0, 20000.0, -SKY_DIST)),
         ))
         .id();
+    // Кольца — дети планеты: следуют за ней автоматически
+    commands.entity(planet).with_children(|c| {
+        c.spawn((
+            Mesh3d(meshes.add(ring_mesh)),
+            MeshMaterial3d(ring_mat.clone()),
+            Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, 1.25, 0.0, 0.22)),
+        ));
+    });
 
     // Атмосферный лимб: биллборд-кольцо вокруг силуэта планеты (тонкое яркое
     // кольцо чуть за краем диска + мягкий ореол). Диск закрывает центр квадрата
@@ -456,6 +608,13 @@ pub fn sky_setup(
         limb_flare_mat: flare_mat,
         dust: dust_ents,
         dust_off,
+        ring_mat,
+        aurora,
+        aurora_mat,
+        haze,
+        meteors: [meteor_ents[0], meteor_ents[1]],
+        meteor_mats: [meteor_mats[0].clone(), meteor_mats[1].clone()],
+        lamp,
     });
 }
 
@@ -488,6 +647,7 @@ pub fn sky_update(
     mut ambient: ResMut<AmbientLight>,
     mut light_q: Query<&mut DirectionalLight>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut lamp_q: Query<&mut PointLight>,
 ) {
     let cam = game.eye_pos_vec3();
     let h = game.0.hour();
@@ -508,6 +668,60 @@ pub fn sky_update(
     // Затмение Ардана: свет и окружение гаснут в окне 12:30–14:00
     let ec = eclipse_factor(h);
     let sf = sun_factor(h) * ec;
+    // Аврора: ночью на северном горизонте, медленная пульсация
+    let night_f = (1.0 - sf).clamp(0.0, 1.0);
+    let aur_on = if h > 20.0 || h < 4.5 { night_f } else { 0.0 };
+    if let Ok(mut t) = q.get_mut(sky.aurora) {
+        let dir = Vec3::new(-0.35, 0.16, -0.91).normalize();
+        t.translation = cam + dir * SKY_DIST * 0.86 + Vec3::Y * 320.0;
+        t.look_at(cam, Vec3::Y);
+    }
+    if let Some(m) = mats.get_mut(&sky.aurora_mat) {
+        let pulse = 0.5 + 0.5 * (game.0.time_s * 0.23).sin() * (game.0.time_s * 0.41 + 1.7).sin();
+        m.base_color = Color::srgba(0.25, 0.95, 0.6, 0.16 * aur_on * pulse);
+    }
+    // Дымка: полоса у горизонта по азимуту солнца
+    if let Ok(mut t) = q.get_mut(sky.haze) {
+        let sdx = game.0.sun_dir();
+        let sdh = Vec3::new(sdx.x, 0.0, sdx.z).normalize_or_zero();
+        t.translation = cam + sdh * SKY_DIST * 0.92 + Vec3::new(0.0, -16.0, 0.0);
+        t.look_at(cam, Vec3::Y);
+    }
+    // Одиночные метеоры: цикл ~70 с, штрих летит и гаснет
+    for (k, e) in sky.meteors.iter().enumerate() {
+        let cyc = (game.0.time_s + k as f32 * 37.0) % 70.0;
+        let a = if cyc < 1.6 {
+            let p2 = cyc / 1.6;
+            (p2 * (1.0 - p2) * 3.6).min(0.8)
+        } else {
+            0.0
+        };
+        let base_dir = if k == 0 {
+            Vec3::new(-0.6, 0.42, -0.55)
+        } else {
+            Vec3::new(0.5, 0.5, -0.6)
+        };
+        if let Ok(mut t) = q.get_mut(*e) {
+            let p2 = (cyc / 1.6).clamp(0.0, 1.0);
+            t.translation = cam
+                + base_dir.normalize() * SKY_DIST * 0.8
+                + Vec3::new(-180.0 + p2 * 360.0, 260.0 - p2 * 140.0, 60.0);
+            t.look_at(cam, Vec3::Y);
+            t.rotate_z(0.6);
+        }
+        if let Some(m) = mats.get_mut(&sky.meteor_mats[k]) {
+            m.base_color = Color::srgba(1.0, 0.95, 0.85, a);
+        }
+    }
+    // Налобная лампа: тёплый свет ночью и в бурю
+    let storm_now = game.0.hazards.storm_active();
+    let lamp_i = ((night_f * 0.75 + if storm_now { 0.5 } else { 0.0 }).min(1.0)) * 240.0;
+    if let Ok(mut t) = q.get_mut(sky.lamp) {
+        t.translation = cam + Vec3::new(0.0, 1.3, 0.0);
+    }
+    if let Ok(mut pl) = lamp_q.get_mut(sky.lamp) {
+        pl.intensity = lamp_i;
+    }
     // Планета и её атмосферный лимб
     let pd = game.0.planet_dir();
     for e in [sky.planet, sky.planet_glow] {
@@ -583,6 +797,19 @@ pub fn sky_update(
     }
     // Окружение: отражённый от реголита свет, ночь заметно темнее
     ambient.brightness = 60.0 + 240.0 * sf;
+    // Ночной сдвиг в синий: лунный характер рассеянного света
+    ambient.color = if sf < 0.35 {
+        Color::srgb(0.72, 0.8, 1.0)
+    } else {
+        Color::WHITE
+    };
+    // Статические разряды в буре: короткая вспышка амбиента
+    if storm_now {
+        let flash = ((game.0.time_s * 1.7).sin() * 9.0).max(0.0);
+        if flash > 8.2 {
+            ambient.brightness += 170.0 * (flash - 8.2);
+        }
+    }
 
     // Аэрозольная дымка у горизонта (воздушная перспектива, глубина кадра)
     // + плотный коричневый вал в пылевую бурю.

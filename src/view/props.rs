@@ -27,6 +27,14 @@ pub struct MeshLib {
     pub rock2: Handle<Mesh>,
     pub rock3: Handle<Mesh>,
     pub rock4: Handle<Mesh>,
+    pub rock5: Handle<Mesh>,
+    pub crate_: Handle<Mesh>,
+    pub barrel: Handle<Mesh>,
+    pub drum: Handle<Mesh>,
+    pub tent: Handle<Mesh>,
+    pub pipe: Handle<Mesh>,
+    pub post: Handle<Mesh>,
+    pub plaque: Handle<Mesh>,
 }
 
 /// RGBA-текстура с полной mip-цепочкой, Repeat и анизотропной фильтрацией.
@@ -159,6 +167,31 @@ fn hull_rough_texture() -> Image {
     tex_from_raw(include_bytes!("../../assets/textures/hull_rough.bin"), 512, 512)
 }
 
+/// Мятая термофольга (спутники, обмотка).
+fn foil_texture() -> Image {
+    tex_from_raw(include_bytes!("../../assets/textures/foil.bin"), 512, 512)
+}
+
+/// Жёлто-чёрные шевроны (ограждения башни).
+fn warning_texture() -> Image {
+    tex_from_raw(include_bytes!("../../assets/textures/warning.bin"), 512, 512)
+}
+
+/// Рваный тент кемпа.
+fn fabric_texture() -> Image {
+    tex_from_raw(include_bytes!("../../assets/textures/fabric.bin"), 512, 512)
+}
+
+/// Нормаль-карта купола из рельефа панелей.
+fn dome_n_texture() -> Image {
+    tex_from_raw(include_bytes!("../../assets/textures/dome_panels_n.bin"), 512, 512)
+}
+
+/// Эмиссивные жилы кремния.
+fn silicon_veins_texture() -> Image {
+    tex_from_raw(include_bytes!("../../assets/textures/silicon_veins.bin"), 512, 512)
+}
+
 /// Осколок породы: вытянутая гранёная плита с сужением кверху.
 fn rock_shard_mesh(seed: u64) -> Mesh {
     let mut m = Cuboid::new(1.0, 1.0, 1.0).mesh().build();
@@ -178,6 +211,65 @@ fn rock_shard_mesh(seed: u64) -> Mesh {
     m.compute_normals();
     m.generate_tangents();
     m
+}
+
+/// Шпиль: высокий гранёный монолит с изломом.
+fn rock_spire_mesh(seed: u64) -> Mesh {
+    let mut m = Cuboid::new(1.0, 1.0, 1.0).mesh().build();
+    if let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(pos)) =
+        m.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for p in pos.iter_mut() {
+            let t = (p[1] + 0.5).clamp(0.0, 1.0);
+            let taper = 0.12 + 0.88 * t * t;
+            p[0] *= taper * 0.5;
+            p[2] *= taper * 0.5;
+            p[1] *= 3.1;
+            let bend = (seed as f32 * 0.001 + p[1] * 0.8).sin() * 0.22;
+            p[0] += bend * t;
+        }
+    }
+    m.compute_normals();
+    m.generate_tangents();
+    m
+}
+
+/// Ящик-контейнер: бокс с рамой (рама — отдельные spawns в пропах).
+fn crate_mesh() -> Mesh {
+    Cuboid::new(1.0, 0.8, 1.0).mesh().build()
+}
+
+/// Бочка: цилиндр с буртиками.
+fn barrel_mesh() -> Mesh {
+    Cylinder::new(0.45, 1.1).mesh().build()
+}
+
+/// Кабельный барабан: толстый короткий цилиндр.
+fn drum_mesh() -> Mesh {
+    Cylinder::new(0.8, 0.7).mesh().build()
+}
+
+/// Тент-клин: приплюснутая призма (половина цилиндра из 8 сегментов).
+fn tent_mesh() -> Mesh {
+    Cylinder::new(1.0, 3.2)
+        .mesh()
+        .segments(8)
+        .build()
+}
+
+/// Сегмент трубы.
+fn pipe_mesh() -> Mesh {
+    Cylinder::new(0.35, 2.4).mesh().build()
+}
+
+/// Столбик ограды.
+fn post_mesh() -> Mesh {
+    Cylinder::new(0.09, 1.2).mesh().build()
+}
+
+/// Мемориальная плита: вертикальная плита-стела.
+fn plaque_mesh() -> Mesh {
+    Cuboid::new(1.4, 1.0, 0.12).mesh().build()
 }
 
 /// Купольный валун: сглаженная икосфера со сквошем по Y.
@@ -239,6 +331,13 @@ pub struct MatLib {
     pub capsule_accent: Handle<StandardMaterial>,
     pub pad: Handle<StandardMaterial>,
     pub dome: Handle<StandardMaterial>,
+    pub foil: Handle<StandardMaterial>,
+    pub warning: Handle<StandardMaterial>,
+    pub fabric: Handle<StandardMaterial>,
+    pub rubber: Handle<StandardMaterial>,
+    pub copper: Handle<StandardMaterial>,
+    pub carbon: Handle<StandardMaterial>,
+    pub pillar: Handle<StandardMaterial>,
     pub solar: Handle<StandardMaterial>,
     pub o2_stripe: Handle<StandardMaterial>,
     pub synth_body: Handle<StandardMaterial>,
@@ -325,6 +424,14 @@ pub fn build_meshlib(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
         rock2: meshes.add(rock_mesh(0x5EED_22)),
         rock3: meshes.add(rock_shard_mesh(0x5EED_33)),
         rock4: meshes.add(rock_dome_mesh(0x5EED_44)),
+        rock5: meshes.add(rock_spire_mesh(0x5EED_55)),
+        crate_: meshes.add(crate_mesh()),
+        barrel: meshes.add(barrel_mesh()),
+        drum: meshes.add(drum_mesh()),
+        tent: meshes.add(tent_mesh()),
+        pipe: meshes.add(pipe_mesh()),
+        post: meshes.add(post_mesh()),
+        plaque: meshes.add(plaque_mesh()),
     };
     commands.insert_resource(lib);
 }
@@ -344,7 +451,12 @@ pub fn build_matlib(
     let solar_n_tex = images.add(solar_n());
     let pad_tex = images.add(pad_texture());
     let dome_tex = images.add(dome_panels_texture());
+    let dome_n_tex = images.add(dome_n_texture());
     let hull_rough_tex = images.add(hull_rough_texture());
+    let foil_tex = images.add(foil_texture());
+    let warning_tex = images.add(warning_texture());
+    let fabric_tex = images.add(fabric_texture());
+    let veins_tex = images.add(silicon_veins_texture());
     let lib = MatLib {
         metal_light: materials.add(StandardMaterial {
             base_color: Color::srgb(0.62, 0.64, 0.68),
@@ -391,7 +503,8 @@ pub fn build_matlib(
         }),
         silicon: materials.add(StandardMaterial {
             base_color: Color::srgb(0.42, 0.48, 0.58),
-            emissive: LinearRgba::rgb(0.10, 0.24, 0.38),
+            emissive_texture: Some(veins_tex),
+            emissive: LinearRgba::rgb(0.35, 0.8, 1.25),
             perceptual_roughness: 0.35,
             metallic: 0.2,
             ..default()
@@ -448,8 +561,53 @@ pub fn build_matlib(
         dome: materials.add(StandardMaterial {
             base_color: Color::srgb(0.94, 0.95, 0.97),
             base_color_texture: Some(dome_tex),
+            normal_map_texture: Some(dome_n_tex),
             perceptual_roughness: 0.42,
             metallic: 0.25,
+            ..default()
+        }),
+        foil: materials.add(StandardMaterial {
+            base_color: Color::srgb(1.05, 1.03, 0.95),
+            base_color_texture: Some(foil_tex),
+            perceptual_roughness: 0.35,
+            metallic: 0.85,
+            ..default()
+        }),
+        warning: materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 1.0, 1.0),
+            base_color_texture: Some(warning_tex),
+            perceptual_roughness: 0.6,
+            ..default()
+        }),
+        fabric: materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 1.0, 1.0),
+            base_color_texture: Some(fabric_tex),
+            alpha_mode: AlphaMode::Mask(0.5),
+            perceptual_roughness: 0.9,
+            ..default()
+        }),
+        rubber: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.13, 0.13, 0.14),
+            perceptual_roughness: 0.95,
+            ..default()
+        }),
+        copper: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.72, 0.42, 0.25),
+            metallic: 0.8,
+            perceptual_roughness: 0.45,
+            ..default()
+        }),
+        carbon: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.09, 0.09, 0.10),
+            perceptual_roughness: 0.55,
+            metallic: 0.35,
+            ..default()
+        }),
+        pillar: materials.add(StandardMaterial {
+            base_color: Color::srgba(0.65, 0.85, 1.0, 0.055),
+            unlit: true,
+            fog_enabled: false,
+            alpha_mode: AlphaMode::Blend,
             ..default()
         }),
         o2_stripe: materials.add(StandardMaterial {

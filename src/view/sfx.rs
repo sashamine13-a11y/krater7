@@ -114,6 +114,7 @@ fn make_sound(kind: Snd) -> AudioSource {
         Refill => Tone::new(0.35),
         Radio => Tone::new(0.16),
         Foot => Tone::new(0.12),
+        Boom => Tone::new(2.2),
     };
     match kind {
         Click => t.sine(1200.0, 900.0, 0.25, 60.0),
@@ -177,6 +178,13 @@ fn make_sound(kind: Snd) -> AudioSource {
             t.noise(0.20, 34.0, 0.55);
             t.sine(85.0, 50.0, 0.38, 26.0);
         }
+        Boom => {
+            t.rumble(0.75);
+            t.sine(60.0, 28.0, 0.5, 2.2);
+            let mut t2 = Tone::new(2.2);
+            t2.noise(0.22, 1.4, 0.15);
+            t.mix(&t2.samples);
+        }
     }
     AudioSource {
         bytes: wav_bytes(&t.samples).into(),
@@ -206,6 +214,7 @@ pub fn build_sfxlib(mut commands: Commands, mut audio: ResMut<Assets<AudioSource
         Snd::Refill,
         Snd::Radio,
         Snd::Foot,
+        Snd::Boom,
     ] {
         let handle = audio.add(make_sound(k));
         map.insert(k, handle);
@@ -357,7 +366,61 @@ pub fn sfx_loops_setup(mut commands: Commands, mut audio: ResMut<Assets<AudioSou
         AudioPlayer::new(wind),
         PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
     ));
+    let geyser = audio.add(AudioSource { bytes: wav_bytes(&geyser_samples()).into() });
+    commands.spawn((
+        GeyserSink,
+        AudioPlayer::new(geyser),
+        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
+    ));
+    let pad = audio.add(AudioSource { bytes: wav_bytes(&pad_samples()).into() });
+    commands.spawn((
+        MusicSink,
+        AudioPlayer::new(pad),
+        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
+    ));
 }
+
+/// Шипение гейзерного поля: сглаженный шум с медленной волной (7 с).
+fn geyser_samples() -> Vec<f32> {
+    let dur = 7.0;
+    let n = (dur * SR as f32) as usize;
+    let mut out = vec![0.0; n];
+    let mut rng: u64 = 0x6E7_5E7_0FF_1111;
+    let mut prev = 0.0;
+    for i in 0..n {
+        let t = i as f32 / SR as f32;
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        let white = ((rng >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0;
+        prev += (white - prev) * 0.06;
+        let wave = 0.55 + 0.45 * (t * 0.9).sin() * (t * 2.3 + 1.0).cos();
+        out[i] = (prev * 0.5 * wave).clamp(-1.0, 1.0);
+    }
+    out
+}
+
+/// Ambient-пад меню: медленные квинты 110/165/220 Гц с биениями (10 с).
+fn pad_samples() -> Vec<f32> {
+    let dur = 10.0;
+    let n = (dur * SR as f32) as usize;
+    let mut out = vec![0.0; n];
+    for i in 0..n {
+        let t = i as f32 / SR as f32;
+        let fade = ((t / dur * std::f32::consts::PI).sin()).max(0.0);
+        let s = (t * 110.0 * std::f32::consts::TAU).sin() * 0.16
+            + (t * 165.4 * std::f32::consts::TAU).sin() * 0.10
+            + (t * 220.9 * std::f32::consts::TAU).sin() * 0.08
+            + (t * 331.2 * std::f32::consts::TAU).sin() * 0.05;
+        out[i] = (s * fade).clamp(-1.0, 1.0);
+    }
+    out
+}
+
+#[derive(Component)]
+pub struct GeyserSink;
+#[derive(Component)]
+pub struct MusicSink;
 
 /// Громкости слоёв каждый кадр: дыхание (бег/бегство/O2), гул (дистанция
 /// до капсулы), ветер (буря).
@@ -368,6 +431,20 @@ pub fn ambient_audio(
     mut q_breath: Query<&mut AudioSink, With<BreathSink>>,
     mut q_hum: Query<&mut AudioSink, (With<HumSink>, Without<BreathSink>)>,
     mut q_wind: Query<&mut AudioSink, (With<StormSink>, Without<BreathSink>, Without<HumSink>)>,
+    mut q_geyser: Query<
+        &'static mut AudioSink,
+        (With<GeyserSink>, Without<BreathSink>, Without<HumSink>, Without<StormSink>),
+    >,
+    mut q_music: Query<
+        &'static mut AudioSink,
+        (
+            With<MusicSink>,
+            Without<BreathSink>,
+            Without<HumSink>,
+            Without<StormSink>,
+            Without<GeyserSink>,
+        ),
+    >,
 ) {
     let g = &game.0;
     let moving = g.input.move_v.len() > 0.7;
@@ -393,5 +470,21 @@ pub fn ambient_audio(
     storm_vol.0 += (target - storm_vol.0) * 0.02;
     if let Ok(mut s) = q_wind.single_mut() {
         s.set_volume(Volume::Linear(storm_vol.0));
+    }
+    // Шипение гейзеров: громкость по дистанции до центра поля
+    if let Ok(mut s) = q_geyser.single_mut() {
+        let d = V2 { x: g.player.pos.x, z: g.player.pos.z }.dist(&V2 { x: 700.0, z: 150.0 });
+        s.set_volume(Volume::Linear(((1.0 - d / 260.0).max(0.0)) * 0.26));
+    }
+    // Музыка: меню и финал — слышно, в игре — почти тишина
+    if let Ok(mut s) = q_music.single_mut() {
+        let v = match g.screen {
+            crate::game::Screen::Menu | crate::game::Screen::Win { .. } => 0.34,
+            crate::game::Screen::Intro { .. } => 0.18,
+            _ => 0.0,
+        };
+        let cur = s.volume().to_linear();
+        let nv = cur + (v - cur) * 0.02;
+        s.set_volume(Volume::Linear(nv));
     }
 }

@@ -541,6 +541,7 @@ impl Session {
                 self.player.stats.hp -= dmg;
                 self.shake = (self.shake + 1.4 * f).min(1.5);
                 self.events.push(SEvent::Sound(Snd::Thud));
+                self.events.push(SEvent::Sound(Snd::Boom));
                 self.events.push(SEvent::Toast("Вас задело ударной волной!".into()));
             }
         }
@@ -578,7 +579,9 @@ impl Session {
             mv = mv.norm();
         }
         let speed_base = if input.run { 5.2 } else { 3.0 };
-        let speed = speed_base * if storm { 0.65 } else { 1.0 };
+        // Глубокий мороз ночью замедляет шаг (вязкий реголит, загустевшие шарниры)
+        let cold = self.temp() < -80.0 && self.player.pos.xz().dist(&self.capsule_pos) > 15.0;
+        let speed = speed_base * if storm { 0.65 } else { 1.0 } * if cold { 0.85 } else { 1.0 };
 
         let yaw = self.player.yaw;
         let fwd = V2 {

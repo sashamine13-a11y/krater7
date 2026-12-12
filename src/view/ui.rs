@@ -55,6 +55,8 @@ pub struct AiPanel;
 pub struct AiText;
 #[derive(Component)]
 pub struct SectorText;
+#[derive(Component)]
+pub struct FpsText;
 
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum UiAction {
@@ -84,6 +86,7 @@ pub enum UiAction {
 /// Реестр HUD-сущностей.
 #[derive(Resource)]
 pub struct UiRefs {
+    pub fps: Entity,
     pub bar_fills: [Entity; 5],
     pub bar_texts: [Entity; 5],
     pub clock: Entity,
@@ -132,6 +135,19 @@ pub enum OverlayKind {
 pub struct ToastState {
     pub toasts: Vec<(String, f32)>,
     pub warning: Option<(String, f32)>,
+}
+
+/// Photo mode (F8): HUD скрыт, остаётся только визор шлема.
+#[derive(Resource, Default)]
+pub struct PhotoMode(pub bool);
+
+/// FPS-метр (F3).
+#[derive(Resource, Default)]
+pub struct FpsMeter {
+    pub show: bool,
+    acc: f32,
+    n: u32,
+    val: f32,
 }
 
 const BAR_NAMES: [&str; 5] = ["O2", "Вода", "Еда", "Здоровье", "Батарея"];
@@ -236,6 +252,20 @@ pub fn hud_setup(mut commands: Commands, fonts: Res<FontHandles>) {
             Visibility::Hidden,
         ))
         .id();
+
+    let mut fps_ent = Entity::PLACEHOLDER;
+    let _fps_box = commands
+        .spawn((Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(16.0),
+            top: Val::Px(12.0),
+            ..default()
+        },))
+        .with_children(|p| {
+            fps_ent = spawn_text(p, &f, "", 15.0, Color::srgb(0.7, 0.85, 0.7), FpsText);
+        })
+        .id();
+    let _ = _fps_box;
 
     // Важно: в UiRefs кладём сущность ТЕКСТА (не контейнера) — иначе
     // обновления текста тихо не срабатывают.
@@ -533,6 +563,7 @@ pub fn hud_setup(mut commands: Commands, fonts: Res<FontHandles>) {
         damage,
         ai_text,
         sector,
+        fps: fps_ent,
     });
 }
 
@@ -548,9 +579,55 @@ pub fn hud_update(
     mut q_color: Query<&mut BackgroundColor>,
     time: Res<Time>,
     poi: Res<crate::view::poi::PoiState>,
+    photo: Res<PhotoMode>,
+    mut fps: ResMut<FpsMeter>,
 ) {
     let g = &game.0;
     let dt = time.delta_secs();
+
+    // FPS-метр: усреднение за полсекунды
+    if let Ok(mut t) = q_text.get_mut(refs.fps) {
+        fps.acc += dt;
+        fps.n += 1;
+        if fps.acc > 0.5 {
+            fps.val = fps.n as f32 / fps.acc;
+            fps.acc = 0.0;
+            fps.n = 0;
+        }
+        let fps_s = if fps.show { format!("{:.0} fps", fps.val) } else { String::new() };
+        set_text(&mut t, &fps_s);
+    }
+
+    // Photo mode: скрыть весь HUD (визор живёт отдельно и остаётся)
+    if photo.0 {
+        for e in [
+            refs.fps,
+            refs.clock,
+            refs.objective,
+            refs.ship,
+            refs.markers,
+            refs.warning,
+            refs.prompt,
+            refs.prompt_bar,
+            refs.prompt_bar_fill,
+            refs.ai_text,
+            refs.sector,
+            refs.crosshair,
+            refs.storm,
+            refs.damage,
+        ] {
+            if let Ok(mut v) = q_vis.get_mut(e) {
+                *v = Visibility::Hidden;
+            }
+        }
+        for e in refs.toasts.iter().copied().chain(refs.bar_fills.iter().copied()).chain(refs.bar_texts.iter().copied()) {
+            if let Ok(mut v) = q_vis.get_mut(e) {
+                *v = Visibility::Hidden;
+            }
+        }
+        return;
+    }
+
     // Сектор карты над центром экрана
     if let Ok(mut t) = q_text.get_mut(refs.sector) {
         let (_, name) = crate::game::regions::region_at(g.player.pos.x, g.player.pos.z);
@@ -577,12 +654,17 @@ pub fn hud_update(
         set_text(
             &mut t,
             &format!(
-                "День {}  {:02}:{:02}  {:+.0}°C  {}",
+                "День {}  {:02}:{:02}  {:+.0}°C  {}{}",
                 g.day_num(),
                 hh,
                 mm / 10 * 10,
                 temp,
-                g.compass()
+                g.compass(),
+                if crate::game::survival::eclipse_factor(h) < 0.6 {
+                    "  · ЗАТМЕНИЕ"
+                } else {
+                    ""
+                }
             ),
         );
     }
@@ -882,6 +964,7 @@ fn spawn_overlay(
                     ..default()
                 },));
                 p.spawn(text_bundle(f, "[Пробел / клик — пропустить]", 16.0, Color::srgb(0.5, 0.55, 0.6), JustifyText::Center));
+                p.spawn(text_bundle(f, "КРАТЕР-7 · v1.16.0 · сборка 2026-12-12", 13.0, Color::srgb(0.42, 0.47, 0.52), JustifyText::Center));
                 let _ = shown;
             });
             b.id()
@@ -913,6 +996,21 @@ fn spawn_overlay(
                 ))
                 .with_children(|p| {
                     p.spawn(text_bundle(fb, "ПАУЗА", 40.0, Color::srgb(0.95, 0.95, 1.0), JustifyText::Center));
+                    p.spawn(text_bundle(
+                        f,
+                        &format!(
+                            "День {} · добыто {} ед. · ящиков {} · смертей {} · задача {}/{}",
+                            g.day_num(),
+                            g.mined_total,
+                            g.boxes_read,
+                            g.deaths,
+                            g.objective_idx + 1,
+                            crate::game::OBJECTIVES.len()
+                        ),
+                        16.0,
+                        Color::srgb(0.7, 0.78, 0.85),
+                        JustifyText::Center,
+                    ));
                     spawn_button(p, f, "Продолжить", UiAction::Resume, 340.0);
                     spawn_button(p, f, "Настройки", UiAction::SettingsOpen, 340.0);
                     spawn_button(p, f, "Сохранить (F5)", UiAction::Save, 340.0);

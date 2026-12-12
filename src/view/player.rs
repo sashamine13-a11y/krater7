@@ -12,6 +12,20 @@ use crate::view::Game;
 #[derive(Component)]
 pub struct MainCamera;
 
+/// DEV: свободная камера (F7) — полёт без влияния на сессию.
+#[derive(Resource)]
+pub struct Freecam {
+    pub on: bool,
+    pub pos: Option<Vec3>,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+impl Default for Freecam {
+    fn default() -> Self {
+        Freecam { on: false, pos: None, yaw: 0.0, pitch: 0.0 }
+    }
+}
+
 /// Базовая чувствительность мыши (масштабируется в настройках).
 const MOUSE_SENS: f32 = 0.0023;
 pub const BASE_FOV: f32 = 1.22; // ~70°
@@ -24,6 +38,9 @@ pub fn input_and_tick(
     mouse: Res<AccumulatedMouseMotion>,
     time: Res<Time>,
     settings: Res<crate::view::settings::Settings>,
+    mut freecam: ResMut<Freecam>,
+    mut photo: ResMut<crate::view::ui::PhotoMode>,
+    mut fps: ResMut<crate::view::ui::FpsMeter>,
 ) {
     let dt = time.delta_secs();
     let g = &mut game.0;
@@ -108,6 +125,30 @@ pub fn input_and_tick(
         g.events
             .push(crate::game::events::SEvent::Toast(format!("DEV: веха {}", g.dev_tp)));
     }
+    // DEV: F7 — freecam, F8 — photo mode (чистый кадр), F3 — FPS
+    if keys.just_pressed(KeyCode::F7) {
+        freecam.on = !freecam.on;
+        if freecam.on {
+            let e = g.eye_pos();
+            freecam.pos = Some(Vec3::new(e.x, e.y, e.z));
+            freecam.yaw = g.player.yaw;
+            freecam.pitch = g.player.pitch;
+            g.events.push(crate::game::events::SEvent::Toast("DEV: freecam ON (F7)".into()));
+        } else {
+            g.events.push(crate::game::events::SEvent::Toast("DEV: freecam OFF".into()));
+        }
+    }
+    if keys.just_pressed(KeyCode::F8) {
+        photo.0 = !photo.0;
+        g.events.push(crate::game::events::SEvent::Toast(if photo.0 {
+            "Photo mode: HUD скрыт (F8)".into()
+        } else {
+            "Photo mode: выкл".into()
+        }));
+    }
+    if keys.just_pressed(KeyCode::F3) {
+        fps.show = !fps.show;
+    }
     if keys.just_pressed(KeyCode::F5) {
         match g.save_json() {
             Ok(json) => match save_to_file(&json) {
@@ -150,6 +191,31 @@ pub fn input_and_tick(
         _ => {}
     }
 
+    // Freecam: мышь и WASD двигают камеру, а не игрока
+    if freecam.on && playing {
+        freecam.yaw -= mouse.delta.x * MOUSE_SENS * settings.sens;
+        freecam.pitch = (freecam.pitch - mouse.delta.y * MOUSE_SENS * settings.sens).clamp(-1.45, 1.45);
+        let fwd = Vec3::new(
+            -freecam.yaw.sin() * freecam.pitch.cos(),
+            freecam.pitch.sin(),
+            -freecam.yaw.cos() * freecam.pitch.cos(),
+        );
+        let right = Vec3::new(freecam.yaw.cos(), 0.0, -freecam.yaw.sin());
+        let mut mv = Vec3::ZERO;
+        if keys.pressed(KeyCode::KeyW) { mv += fwd; }
+        if keys.pressed(KeyCode::KeyS) { mv -= fwd; }
+        if keys.pressed(KeyCode::KeyD) { mv += right; }
+        if keys.pressed(KeyCode::KeyA) { mv -= right; }
+        if keys.pressed(KeyCode::Space) { mv += Vec3::Y; }
+        if keys.pressed(KeyCode::KeyC) { mv -= Vec3::Y; }
+        let sp = if keys.pressed(KeyCode::ShiftLeft) { 42.0 } else { 16.0 };
+        if let Some(pos) = freecam.pos.as_mut() {
+            *pos += mv * sp * dt;
+        }
+        // сессия стоит на месте
+        g.input.move_v = V2::default();
+    }
+
     // Направление взгляда (та же конвенция, что в ядре)
     let cy = g.player.yaw.cos();
     let sy = g.player.yaw.sin();
@@ -183,16 +249,31 @@ pub fn camera_update(
     mut qcur: Query<&mut Window, With<PrimaryWindow>>,
     time: Res<Time>,
     settings: Res<crate::view::settings::Settings>,
+    freecam: Res<Freecam>,
 ) {
     let g = &game.0;
     let Ok((mut tr, mut proj)) = q.single_mut() else {
         return;
     };
     if let Projection::Perspective(p) = proj.as_mut() {
-        p.fov = settings.fov_rad();
+        // Спринт: лёгкий FOV-kick +6° — ощущение разгона
+        let kick = if game.0.input.run && game.0.input.move_v.len() > 0.7 {
+            6.0f32.to_radians()
+        } else {
+            0.0
+        };
+        p.fov = settings.fov_rad() + kick;
     }
     let t = time.elapsed_secs();
 
+    // Freecam: позиция и ориентация камеры из состояния freecam
+    if freecam.on {
+        if let Some(pos) = freecam.pos {
+            tr.translation = pos;
+            tr.rotation = Quat::from_euler(EulerRot::YXZ, freecam.yaw, freecam.pitch, 0.0);
+        }
+        return;
+    }
     match g.screen {
         Screen::Menu => {
             let ang = t * 0.14;
