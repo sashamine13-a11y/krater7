@@ -36,6 +36,15 @@ fn rnd01(state: &mut u64) -> f32 {
 
 /// Текстура планеты: полосы, штормовые вихри и шапки (numpy-генерация,
 /// scripts/gen_textures.py; mip-цепочка и Repeat — в tex_from_raw).
+/// Текстура облаков (заранее сгенерирована gen_textures_v117, бесшовная).
+fn clouds_texture() -> Image {
+    crate::view::props::tex_from_raw(
+        include_bytes!("../../assets/textures/planet_clouds.bin"),
+        1024,
+        512,
+    )
+}
+
 /// Аннулус: кольцо в плоскости XY (u — радиальный параметр 0..1).
 fn ring_mesh(inner: f32, outer: f32, seg: usize) -> Mesh {
     use bevy::render::render_asset::RenderAssetUsages;
@@ -97,7 +106,7 @@ fn ring_texture() -> Image {
 }
 
 fn planet_texture() -> Image {
-    crate::view::props::tex_from_raw(include_bytes!("../../assets/textures/planet.bin"), 1024, 512)
+    crate::view::props::tex_from_raw(include_bytes!("../../assets/textures/planet.bin"), 2048, 1024)
 }
 
 /// Градиентная текстура купола 1×256: от зенита (тёмно-синий) к горизонту
@@ -282,6 +291,8 @@ pub struct SkyRefs {
     pub meteor_mats: [Handle<StandardMaterial>; 2],
     /// Налобная лампа скафандра (ночь).
     pub lamp: Entity,
+    /// Слой облаков планеты (дочерняя сфера, вращается).
+    pub clouds: Entity,
 }
 
 /// Видимые метеоры в небе (во время предупреждения/обстрела потока).
@@ -409,8 +420,8 @@ pub fn sky_setup(
         Sphere::new(PLANET_RADIUS)
             .mesh()
             .kind(SphereKind::Uv {
-                sectors: 128,
-                stacks: 64,
+                sectors: 192,
+                stacks: 96,
             })
             .build(),
     );
@@ -422,7 +433,7 @@ pub fn sky_setup(
         fog_enabled: false,
         // слабое собственное свечение: видимость ночью, а дневная сторона и
         // терминатор — от реального направленного света солнца (фазы!)
-        emissive: LinearRgba::rgb(0.13, 0.115, 0.105),
+        emissive: LinearRgba::rgb(0.17, 0.15, 0.13),
         emissive_texture: Some(planet_tex),
         ..default()
     });
@@ -433,6 +444,28 @@ pub fn sky_setup(
             Transform::from_translation(Vec3::new(0.0, 20000.0, -SKY_DIST)),
         ))
         .id();
+    // Слой облаков: дочь планеты, вращается независимо в sky_update
+    let mut cloud_ent = Entity::PLACEHOLDER;
+    commands.entity(planet).with_children(|c| {
+        let clouds_mesh = meshes.add(
+            Sphere::new(PLANET_RADIUS * 1.02)
+                .mesh()
+                .kind(SphereKind::Uv { sectors: 96, stacks: 48 })
+                .build(),
+        );
+        cloud_ent = c.spawn((
+            Mesh3d(clouds_mesh),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                base_color_texture: Some(images.add(clouds_texture())),
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: 1.0,
+                metallic: 0.0,
+                ..default()
+            })),
+            Transform::default(),
+        )).id();
+    });
     // Кольца — дети планеты: следуют за ней автоматически
     commands.entity(planet).with_children(|c| {
         c.spawn((
@@ -615,6 +648,7 @@ pub fn sky_setup(
         meteors: [meteor_ents[0], meteor_ents[1]],
         meteor_mats: [meteor_mats[0].clone(), meteor_mats[1].clone()],
         lamp,
+        clouds: cloud_ent,
     });
 }
 
@@ -721,6 +755,10 @@ pub fn sky_update(
     }
     if let Ok(mut pl) = lamp_q.get_mut(sky.lamp) {
         pl.intensity = lamp_i;
+    }
+    // Медленный дрейф облачного слоя планеты
+    if let Ok(mut tr) = q.get_mut(sky.clouds) {
+        tr.rotation = Quat::from_rotation_y(game.0.time_s * 0.02);
     }
     // Планета и её атмосферный лимб
     let pd = game.0.planet_dir();

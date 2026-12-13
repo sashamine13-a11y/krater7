@@ -1337,6 +1337,7 @@ fn spawn_overlay(
             ));
             b.with_children(|p| {
                 p.spawn(text_bundle(fb, "ВЫ ПОГИБЛИ", 64.0, Color::srgb(1.0, 0.3, 0.25), JustifyText::Center));
+                p.spawn(text_bundle(f, &g.death_cause, 20.0, Color::srgb(0.9, 0.75, 0.7), JustifyText::Center));
                 p.spawn(text_bundle(
                     f,
                     &format!("День {}. Капсула «Феникс» сохранила вас в криокапсуле.\nЧасть ресурсов потеряна.", g.day_num()),

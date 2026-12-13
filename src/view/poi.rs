@@ -169,6 +169,62 @@ pub fn poi_world_setup(
                             Transform::from_xyz(a.cos() * 3.1, 0.07, a.sin() * 3.1)
                                 .with_scale(Vec3::new(2.0, 0.05, 2.0)),
                         ));
+                        // башмак опоры с шарниром: сфера-колено + нижняя стойка
+                        p.spawn((
+                            Mesh3d(meshes_lib.sphere.clone()),
+                            MeshMaterial3d(mats_lib.metal_light.clone()),
+                            Transform::from_xyz(a.cos() * 2.4, 2.6, a.sin() * 2.4)
+                                .with_scale(Vec3::splat(0.22)),
+                        ));
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.metal_dark.clone()),
+                            Transform::from_xyz(a.cos() * 2.75, 1.35, a.sin() * 2.75)
+                                .with_rotation(Quat::from_rotation_y(-a) * Quat::from_rotation_x(0.42))
+                                .with_scale(Vec3::new(0.14, 2.6, 0.14)),
+                        ));
+                        // амортизатор-цилиндр параллельно стойке
+                        p.spawn((
+                            Mesh3d(meshes_lib.cyl_thin.clone()),
+                            MeshMaterial3d(mats_lib.antenna.clone()),
+                            Transform::from_xyz(a.cos() * 2.15, 1.55, a.sin() * 2.15)
+                                .with_rotation(Quat::from_rotation_y(-a) * Quat::from_rotation_x(0.55))
+                                .with_scale(Vec3::new(1.0, 1.6, 1.0)),
+                        ));
+                    }
+                    // остекление кабины: тёмное кольцо-пояс
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl.clone()),
+                        MeshMaterial3d(mats_lib.glass.clone()),
+                        Transform::from_xyz(0.0, 4.4, 0.0)
+                            .with_rotation(Quat::from_rotation_z(0.30))
+                            .with_scale(Vec3::new(2.06, 0.5, 2.06)),
+                    ));
+                    // верхний стыковой пояс + штырь антенны
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl.clone()),
+                        MeshMaterial3d(mats_lib.metal_light.clone()),
+                        Transform::from_xyz(0.0, 5.35, 0.0)
+                            .with_rotation(Quat::from_rotation_z(0.30))
+                            .with_scale(Vec3::new(2.05, 0.14, 2.05)),
+                    ));
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl_thin.clone()),
+                        MeshMaterial3d(mats_lib.antenna.clone()),
+                        Transform::from_xyz(0.9, 5.9, 0.0)
+                            .with_rotation(Quat::from_rotation_z(0.30))
+                            .with_scale(Vec3::new(1.0, 1.3, 1.0)),
+                    ));
+                    // 4 блока РДУ по поясу
+                    for k in 0..4 {
+                        let a2 = k as f32 / 4.0 * std::f32::consts::TAU + 0.4;
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.metal_dark.clone()),
+                            Transform::from_xyz(a2.cos() * 1.85, 3.3, a2.sin() * 1.85)
+                                .with_rotation(Quat::from_rotation_y(-a2))
+                                .with_scale(Vec3::new(0.3, 0.3, 0.45)),
+                        ));
                     }
                     // Мемориал: стела + каирн из пяти камней
                     p.spawn((
@@ -293,6 +349,46 @@ pub fn poi_world_setup(
                             ));
                         }
                     }
+                    // подвеска: рычаги от рамы к ступицам всех колёс
+                    for (wx, wz) in [(-1.05f32, 0.62f32), (-1.05, -0.62), (1.0, 0.62), (1.0, -0.62)] {
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.metal_dark.clone()),
+                            Transform::from_xyz(wx * 0.97, 0.52, wz * 0.9)
+                                .with_rotation(Quat::from_rotation_y(1.57) * Quat::from_rotation_z(0.1))
+                                .with_scale(Vec3::new(0.34, 0.07, 0.07)),
+                        ));
+                    }
+                    // кормовой манипулятор с буром
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl_thin.clone()),
+                        MeshMaterial3d(mats_lib.antenna.clone()),
+                        Transform::from_xyz(-1.5, 1.05, 0.0)
+                            .with_rotation(Quat::from_rotation_y(0.3) * Quat::from_rotation_z(0.7))
+                            .with_scale(Vec3::new(1.0, 1.0, 1.0)),
+                    ));
+                    p.spawn((
+                        Mesh3d(meshes_lib.sphere.clone()),
+                        MeshMaterial3d(mats_lib.metal_dark.clone()),
+                        Transform::from_xyz(-1.72, 0.78, 0.1).with_scale(Vec3::splat(0.13)),
+                    ));
+                    p.spawn((
+                        Mesh3d(meshes_lib.box_.clone()),
+                        MeshMaterial3d(mats_lib.metal_dark.clone()),
+                        Transform::from_xyz(-1.8, 0.42, 0.12)
+                            .with_rotation(Quat::from_rotation_z(0.9))
+                            .with_scale(Vec3::new(0.09, 0.7, 0.09)),
+                    ));
+                    // ремни грузовой палубы
+                    for sx in [-1.2f32, -0.6, 0.0] {
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.warning.clone()),
+                            Transform::from_xyz(sx, 1.5, 0.0)
+                                .with_rotation(Quat::from_rotation_z(0.10))
+                                .with_scale(Vec3::new(0.05, 0.09, 1.2)),
+                        ));
+                    }
                     // палуба панелей с рамкой
                     p.spawn((
                         Mesh3d(meshes_lib.box_.clone()),
@@ -406,6 +502,33 @@ pub fn poi_world_setup(
                         MeshMaterial3d(mats_lib.metal_dark.clone()),
                         Transform::from_xyz(0.0, 48.2, 0.0).with_scale(Vec3::new(2.6, 2.6, 2.6)),
                     ));
+                    // кабель-канал: сегменты от платформы до земли по поясу
+                    for k in 0..9 {
+                        let t = k as f32 / 8.0;
+                        let cy = 46.0 - t * 44.0;
+                        let cw = 2.0 + t * 0.55;
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.metal_dark.clone()),
+                            Transform::from_xyz(cw, cy, cw)
+                                .with_rotation(Quat::from_rotation_z(-0.18))
+                                .with_scale(Vec3::new(0.10, 5.6, 0.10)),
+                        ));
+                    }
+                    // лестница нижней секции: тетивы + 12 ступеней
+                    for lx in [-0.35f32, 0.35] {
+                        strut(p, Vec3::new(lx, 0.4, -2.15), Vec3::new(lx, 15.6, -1.55), 0.07, rail);
+                    }
+                    for k in 0..12 {
+                        let t = k as f32 / 11.0;
+                        strut(
+                            p,
+                            Vec3::new(-0.35, 0.4 + t * 15.2, -2.15 + t * 0.6),
+                            Vec3::new(0.35, 0.4 + t * 15.2, -2.15 + t * 0.6),
+                            0.07,
+                            brace,
+                        );
+                    }
                     // ограждение платформы: 8 стоек + верхнее кольцо
                     for k in 0..8 {
                         let a = k as f32 / 8.0 * std::f32::consts::TAU;
@@ -506,6 +629,57 @@ pub fn poi_world_setup(
                         Mesh3d(meshes_lib.cyl.clone()),
                         MeshMaterial3d(mats_lib.metal_light.clone()),
                         Transform::from_xyz(0.0, 3.0, 0.0).with_scale(Vec3::new(2.2, 6.0, 2.2)),
+                    ));
+                    // шлюз-тамбур: горизонтальный туннель + дверное кольцо
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl.clone()),
+                        MeshMaterial3d(mats_lib.hull_white.clone()),
+                        Transform::from_xyz(0.0, 1.6, 14.5)
+                            .with_rotation(Quat::from_rotation_x(1.57))
+                            .with_scale(Vec3::new(2.0, 7.0, 2.0)),
+                    ));
+                    p.spawn((
+                        Mesh3d(meshes_lib.cyl.clone()),
+                        MeshMaterial3d(mats_lib.metal_dark.clone()),
+                        Transform::from_xyz(0.0, 1.6, 18.2)
+                            .with_rotation(Quat::from_rotation_x(1.57))
+                            .with_scale(Vec3::new(2.15, 0.3, 2.15)),
+                    ));
+                    // остекление оболочки: световые пояса на целых сегментах
+                    for k in 0..8 {
+                        if k == 2 || k == 4 || k == 7 {
+                            continue;
+                        }
+                        let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.glass.clone()),
+                            Transform::from_xyz(a.cos() * 19.0, 3.4, a.sin() * 19.0)
+                                .with_rotation(Quat::from_rotation_y(-a))
+                                .with_scale(Vec3::new(9.0, 0.55, 0.12)),
+                        ));
+                    }
+                    // вентканалы на крыше целых секций
+                    for k in [0usize, 1, 3, 6] {
+                        let a = k as f32 / 8.0 * std::f32::consts::TAU + 0.2;
+                        p.spawn((
+                            Mesh3d(meshes_lib.box_.clone()),
+                            MeshMaterial3d(mats_lib.metal_dark.clone()),
+                            Transform::from_xyz(a.cos() * 12.0, 6.4, a.sin() * 12.0)
+                                .with_rotation(Quat::from_rotation_y(-a))
+                                .with_scale(Vec3::new(0.5, 1.4, 0.5)),
+                        ));
+                    }
+                    // тёплый свет колонии внутри — виден через бреши ночью
+                    p.spawn((
+                        PointLight {
+                            intensity: 850.0,
+                            range: 38.0,
+                            radius: 1.2,
+                            color: Color::srgb(1.0, 0.72, 0.45),
+                            ..default()
+                        },
+                        Transform::from_xyz(0.0, 4.5, 0.0),
                     ));
                     // Кемп «Колумб»: два тента, ящики, барабан кабеля,
                     // флагшток со рваным полотнищем, медный кабель к плитам
@@ -650,6 +824,42 @@ pub fn poi_world_setup(
                                     .with_scale(Vec3::new(1.0, 1.6, 1.0)),
                             ));
                         }
+                        // сопло корректирующего двигателя у «кормы»
+                        p.spawn((
+                            Mesh3d(vent_mesh.clone()),
+                            MeshMaterial3d(mats_lib.metal_dark.clone()),
+                            Transform::from_xyz(ox, y - 0.95, oz)
+                                .with_rotation(Quat::from_rotation_x(3.14))
+                                .with_scale(Vec3::new(0.28, 0.3, 0.28)),
+                        ));
+                        // пара штыревых антенн с наклоном
+                        for wa in [-0.5f32, 0.5] {
+                            p.spawn((
+                                Mesh3d(meshes_lib.cyl_thin.clone()),
+                                MeshMaterial3d(mats_lib.antenna.clone()),
+                                Transform::from_xyz(ox + 0.9 * wa.cos(), y + 1.15, oz + 0.9 * wa.sin())
+                                    .with_rotation(Quat::from_rotation_z(wa * 0.8))
+                                    .with_scale(Vec3::new(0.8, 1.3, 0.8)),
+                            ));
+                        }
+                        // тарелка на корпусах варианта 0
+                        if variant == 0 {
+                            p.spawn((
+                                Mesh3d(tip_mesh.clone()),
+                                MeshMaterial3d(mats_lib.hull_white.clone()),
+                                Transform::from_xyz(ox + 0.7, y + 1.0, oz)
+                                    .with_rotation(Quat::from_rotation_x(-0.9))
+                                    .with_scale(Vec3::new(2.2, 0.8, 2.2)),
+                            ));
+                            // штанга магнитометра
+                            p.spawn((
+                                Mesh3d(meshes_lib.cyl_thin.clone()),
+                                MeshMaterial3d(mats_lib.antenna.clone()),
+                                Transform::from_xyz(ox + 2.2, y + 0.6, oz)
+                                    .with_rotation(Quat::from_rotation_z(1.57))
+                                    .with_scale(Vec3::new(1.0, 3.4, 1.0)),
+                            ));
+                        }
                     }
                     p.spawn((
                         Mesh3d(meshes_lib.cyl_thin.clone()),
@@ -765,6 +975,21 @@ pub fn poi_world_setup(
                         MeshMaterial3d(tip_mat),
                         Transform::from_xyz(0.0, 2.55, 0.0).with_scale(Vec3::splat(0.36)),
                     ));
+                    // бетонный блок-основание + две растяжки
+                    p.spawn((
+                        Mesh3d(meshes_lib.box_.clone()),
+                        MeshMaterial3d(mats_lib.metal_dark.clone()),
+                        Transform::from_xyz(0.0, 0.18, 0.0).with_scale(Vec3::new(1.3, 0.36, 1.3)),
+                    ));
+                    for ga in [0.6f32, 3.7] {
+                        p.spawn((
+                            Mesh3d(meshes_lib.cyl_thin.clone()),
+                            MeshMaterial3d(mats_lib.antenna.clone()),
+                            Transform::from_xyz(ga.cos() * 0.45, 1.0, ga.sin() * 0.45)
+                                .with_rotation(Quat::from_rotation_y(-ga) * Quat::from_rotation_z(-0.65))
+                                .with_scale(Vec3::new(1.0, 2.1, 1.0)),
+                        ));
+                    }
                 });
             }
         }
@@ -827,6 +1052,33 @@ pub fn poi_world_setup(
                         .with_scale(Vec3::splat(0.28)),
                 ));
             }
+            // прожекторная мачта с кронштейном и «головой»
+            p.spawn((
+                Mesh3d(meshes_lib.cyl_thin.clone()),
+                MeshMaterial3d(mats_lib.metal_light.clone()),
+                Transform::from_xyz(11.0, 4.0, -9.0).with_scale(Vec3::new(1.0, 8.0, 1.0)),
+            ));
+            p.spawn((
+                Mesh3d(meshes_lib.box_.clone()),
+                MeshMaterial3d(mats_lib.hull_white.clone()),
+                Transform::from_xyz(11.0, 8.1, -9.6)
+                    .with_rotation(Quat::from_rotation_x(-0.5))
+                    .with_scale(Vec3::new(1.1, 0.5, 0.2)),
+            ));
+            // контейнеры склада у кромки
+            p.spawn((
+                Mesh3d(meshes_lib.crate_.clone()),
+                MeshMaterial3d(mats_lib.rust.clone()),
+                Transform::from_xyz(-14.5, 0.5, -6.0)
+                    .with_rotation(Quat::from_rotation_y(0.4))
+                    .with_scale(Vec3::splat(1.6)),
+            ));
+            p.spawn((
+                Mesh3d(meshes_lib.drum.clone()),
+                MeshMaterial3d(mats_lib.copper.clone()),
+                Transform::from_xyz(-13.0, 0.75, -9.0)
+                    .with_rotation(Quat::from_rotation_z(1.57)),
+            ));
         });
     }
 
@@ -867,6 +1119,25 @@ pub fn poi_world_setup(
                 Mesh3d(pod_mesh.clone()),
                 MeshMaterial3d(mats_lib.rust.clone()),
                 Transform::from_xyz(0.0, 1.1, 0.0).with_rotation(Quat::from_rotation_z(1.35)),
+            ));
+            // обручи-стропы вокруг контейнера
+            for sy in [-0.8f32, 0.4] {
+                p.spawn((
+                    Mesh3d(meshes_lib.cyl.clone()),
+                    MeshMaterial3d(mats_lib.metal_dark.clone()),
+                    Transform::from_xyz(0.0, 1.1, 0.0)
+                        .with_rotation(Quat::from_rotation_z(1.35))
+                        .with_scale(Vec3::new(1.13, 0.12, 1.13)),
+                ));
+                let _ = sy;
+            }
+            // сорванная панель на боку
+            p.spawn((
+                Mesh3d(panel_mesh.clone()),
+                MeshMaterial3d(mats_lib.solar.clone()),
+                Transform::from_xyz(0.6, 1.4, 0.0)
+                    .with_rotation(Quat::from_rotation_y(0.5) * Quat::from_rotation_z(1.35))
+                    .with_scale(Vec3::new(0.7, 1.0, 1.0)),
             ));
             p.spawn((
                 Mesh3d(scorch_mesh.clone()),

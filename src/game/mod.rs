@@ -170,6 +170,8 @@ pub struct Session {
     pub hull_pos: V2,
     pub input: InputState,
     pub sleeping: bool,
+    /// Причина последней смерти — показывается на экране Dead.
+    pub death_cause: String,
     pub marker_cache: Vec<Marker>,
     pub target_id: Option<u32>,
     pub wall_msg_cd: f32,
@@ -217,6 +219,7 @@ impl Session {
         // Взгляд направлен на капсулу: forward = (-sin yaw, -cos yaw)
         player.yaw = (spawn.x - capsule.x).atan2(spawn.z - capsule.z);
         let mut s = Session {
+            death_cause: "Причина неизвестна".to_string(),
             seed,
             terrain,
             objects,
@@ -492,6 +495,15 @@ impl Session {
 
     fn die(&mut self) {
         self.deaths += 1;
+        self.death_cause = if self.player.stats.o2 <= 0.5 {
+            "Асфиксия: кислород достиг нуля".to_string()
+        } else if self.player.stats.hp <= 0.5 {
+            "Множественные травмы: удары и падения".to_string()
+        } else if self.temp() < -55.0 {
+            "Переохлаждение: скафандр не выдержал ночи".to_string()
+        } else {
+            "Критический отказ систем жизнеобеспечения".to_string()
+        };
         self.screen = Screen::Dead { t: 0.0 };
         self.prompt = None;
         self.hold = None;
@@ -1186,6 +1198,14 @@ impl Session {
                         self.inv.add(ItemKind::Electronics, 1);
                         self.inv.add(ItemKind::Scrap, 1);
                         self.mined_total += 2;
+                        // Редкий бонус: целая плата в блоке зонда (25%)
+                        if self.hazards.rng.range(0.0, 1.0) < 0.25 {
+                            self.inv.add(ItemKind::Electronics, 1);
+                            self.mined_total += 1;
+                            self.events.push(SEvent::Toast(
+                                "В блоке зонда оказалась целая плата: +1 электроника".into(),
+                            ));
+                        }
                         let bonus = match self.objects[i].id % 3 {
                             0 => Some(ItemKind::WaterPack),
                             1 => Some(ItemKind::Ration),

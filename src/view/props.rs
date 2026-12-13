@@ -1091,12 +1091,25 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
                         p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::new(dx, 0.5, dz)).with_scale(Vec3::new(0.12, 1.0, 0.12))));
                     }
                     p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.rust.clone()), Transform::from_translation(Vec3::new(0.4, 1.2, 0.0)).with_scale(Vec3::new(0.4, 0.3, 0.3))));
+                    // тиски на кромке + подвешенный инструмент
+                    p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::new(-0.6, 1.25, 0.4)).with_scale(Vec3::new(0.16, 0.22, 0.14))));
+                    p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.antenna.clone()), Transform::from_translation(Vec3::new(0.0, 0.72, 0.56)).with_rotation(Quat::from_rotation_z(0.25)).with_scale(Vec3::new(1.0, 0.5, 1.0))));
+                    // рамка-бортик столешницы
+                    for (ex, ez, sx, sz) in [(0.0f32, -0.56f32, 2.2f32, 0.06f32), (0.0, 0.56, 2.2, 0.06), (-1.1, 0.0, 0.06, 1.1), (1.1, 0.0, 0.06, 1.1)] {
+                        p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_light.clone()), Transform::from_translation(Vec3::new(ex, 1.12, ez)).with_scale(Vec3::new(sx, 0.08, sz))));
+                    }
                 });
             }
             BuildingKind::SolarPanel => {
                 e.with_children(|p| {
                     p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::Y * 0.7).with_scale(Vec3::new(2.4, 1.4, 2.4))));
                     p.spawn((Mesh3d(meshes.plate.clone()), MeshMaterial3d(mats.solar.clone()), Transform::from_translation(Vec3::Y * 1.7).with_rotation(Quat::from_rotation_x(-0.5)).with_scale(Vec3::new(3.4, 2.0, 2.0))));
+                    // вторая опора-стойка под наклоном + распорка
+                    p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::new(1.1, 1.1, 0.0)).with_rotation(Quat::from_rotation_y(0.0) * Quat::from_rotation_z(-0.5)).with_scale(Vec3::new(1.0, 1.6, 1.0))));
+                    p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_light.clone()), Transform::from_translation(Vec3::new(0.0, 1.62, 0.95)).with_rotation(Quat::from_rotation_x(-0.5)).with_scale(Vec3::new(3.3, 0.07, 0.07))));
+                    // распаячная коробка у основания + кабель к грунту
+                    p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::new(-0.5, 0.16, 0.4)).with_scale(Vec3::new(0.35, 0.3, 0.3))));
+                    p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::new(-0.7, 0.04, 0.7)).with_rotation(Quat::from_rotation_y(0.9)).with_scale(Vec3::new(0.8, 0.05, 0.8))));
                 });
             }
             BuildingKind::O2Generator => {
@@ -1104,6 +1117,13 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
                     p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.metal_light.clone()), Transform::from_translation(Vec3::Y * 1.0).with_scale(Vec3::new(1.3, 2.0, 1.3))));
                     p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.o2_stripe.clone()), Transform::from_translation(Vec3::Y * 1.2).with_scale(Vec3::new(1.36, 0.3, 1.36))));
                     p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::Y * 2.3).with_scale(Vec3::new(2.0, 0.8, 2.0))));
+                    // два манометра на боку + изогнутый газоход сверху
+                    for gx in [-0.45f32, 0.45] {
+                        p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.battery_green.clone()), Transform::from_translation(Vec3::new(gx, 1.35, 0.62)).with_rotation(Quat::from_rotation_x(1.57)).with_scale(Vec3::new(0.4, 0.1, 0.4))));
+                    }
+                    p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.antenna.clone()), Transform::from_translation(Vec3::new(0.0, 2.85, 0.0)).with_rotation(Quat::from_rotation_y(0.4)).with_scale(Vec3::new(1.6, 0.45, 1.6))));
+                    // плита-основание
+                    p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::Y * 0.06).with_scale(Vec3::new(2.6, 0.1, 2.6))));
                 });
             }
             BuildingKind::Battery => {
@@ -1119,6 +1139,11 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
                         p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.metal_light.clone()),
                             Transform::from_translation(Vec3::new(dx, 1.45, 0.0)).with_scale(Vec3::new(0.35, 0.35, 0.35))));
                     }
+                    // бухта кабеля сбоку + предупреждающая полоса
+                    p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.metal_dark.clone()),
+                        Transform::from_translation(Vec3::new(1.0, 0.55, 0.0)).with_rotation(Quat::from_rotation_z(0.4)).with_scale(Vec3::new(2.2, 0.28, 2.2))));
+                    p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.warning.clone()),
+                        Transform::from_translation(Vec3::new(0.0, 0.35, 0.72)).with_scale(Vec3::new(1.7, 0.16, 0.05))));
                 });
             }
             BuildingKind::Synthesizer => {
@@ -1126,6 +1151,13 @@ pub fn spawn_prop(commands: &mut Commands, meshes: &MeshLib, mats: &MatLib, terr
                     p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.synth_body.clone()), Transform::from_translation(Vec3::Y * 0.8).with_scale(Vec3::new(1.8, 1.6, 1.8))));
                     p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::Y * 2.0).with_scale(Vec3::new(0.8, 0.8, 0.8))));
                     p.spawn((Mesh3d(meshes.sphere.clone()), MeshMaterial3d(mats.synth_dot.clone()), Transform::from_translation(Vec3::new(0.6, 1.1, 0.95)).with_scale(Vec3::new(0.2, 0.2, 0.2))));
+                    // экран с эмиссивным интерфейсом + два бака-колонны + дуга
+                    p.spawn((Mesh3d(meshes.box_.clone()), MeshMaterial3d(mats.synth_dot.clone()), Transform::from_translation(Vec3::new(-0.3, 1.15, 0.93)).with_scale(Vec3::new(0.7, 0.45, 0.05))));
+                    for tx2 in [-0.6f32, 0.6] {
+                        p.spawn((Mesh3d(meshes.cyl.clone()), MeshMaterial3d(mats.metal_light.clone()), Transform::from_translation(Vec3::new(tx2, 2.45, 0.0)).with_scale(Vec3::new(0.5, 1.6, 0.5))));
+                        p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.metal_dark.clone()), Transform::from_translation(Vec3::new(tx2, 3.2, 0.0)).with_scale(Vec3::new(1.3, 0.12, 1.3))));
+                    }
+                    p.spawn((Mesh3d(meshes.cyl_thin.clone()), MeshMaterial3d(mats.antenna.clone()), Transform::from_translation(Vec3::Y * 3.45).with_rotation(Quat::from_rotation_y(1.57)).with_scale(Vec3::new(1.0, 0.5, 1.0))));
                 });
             }
         },
