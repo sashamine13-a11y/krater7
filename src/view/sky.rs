@@ -40,8 +40,8 @@ fn rnd01(state: &mut u64) -> f32 {
 fn clouds_texture() -> Image {
     crate::view::props::tex_from_raw(
         include_bytes!("../../assets/textures/planet_clouds.bin"),
+        2048,
         1024,
-        512,
     )
 }
 
@@ -106,7 +106,7 @@ fn ring_texture() -> Image {
 }
 
 fn planet_texture() -> Image {
-    crate::view::props::tex_from_raw(include_bytes!("../../assets/textures/planet.bin"), 2048, 1024)
+    crate::view::props::tex_from_raw(include_bytes!("../../assets/textures/planet.bin"), 4096, 2048)
 }
 
 /// Градиентная текстура купола 1×256: от зенита (тёмно-синий) к горизонту

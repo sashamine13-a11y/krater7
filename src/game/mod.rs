@@ -30,6 +30,22 @@ pub const INTRO_LEN: f32 = 22.0;
 pub const LAUNCH_LEN: f32 = 26.0;
 const START_TIME: f32 = 7.2 * SEC_PER_HOUR; // 07:12 первого дня
 
+/// Dev-аргументы запуска: (--pos X Z, --hour H). Ничего не делает без флагов.
+fn dev_args() -> (Option<(f32, f32)>, Option<f32>) {
+    let a: Vec<String> = std::env::args().collect();
+    let num = |i: usize| a.get(i + 1).and_then(|s| s.parse().ok());
+    let pos = a
+        .iter()
+        .position(|s| s == "--pos")
+        .and_then(|i| num(i).zip(num(i + 1)));
+    let hour = a
+        .iter()
+        .position(|s| s == "--hour")
+        .and_then(|i| num(i))
+        .map(|h| h * SEC_PER_HOUR);
+    (pos, hour)
+}
+
 /// Ввод, собранный вью-слоем за кадр.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InputState {
@@ -218,6 +234,14 @@ impl Session {
         };
         // Взгляд направлен на капсулу: forward = (-sin yaw, -cos yaw)
         player.yaw = (spawn.x - capsule.x).atan2(spawn.z - capsule.z);
+        // Dev-аргументы: --pos X Z — телепорт при старте (тесты сцены)
+        if let Some((x, z)) = dev_args().0 {
+            player.pos = V3 {
+                x,
+                y: terrain.height(x, z) + 2.0,
+                z,
+            };
+        }
         let mut s = Session {
             death_cause: "Причина неизвестна".to_string(),
             seed,
@@ -226,9 +250,9 @@ impl Session {
             player,
             inv: Inventory::default(),
             ship: Ship::default(),
-            hazards: Hazards::new(START_TIME),
+            hazards: Hazards::new(dev_args().1.unwrap_or(START_TIME)),
             synth: None,
-            time_s: START_TIME,
+            time_s: dev_args().1.unwrap_or(START_TIME),
             screen: Screen::Intro { t: 0.0 },
             inv_open: false,
             craft_open: false,

@@ -144,52 +144,52 @@ pub fn tex_noise(u: f32, v: f32, k: u64) -> f32 {
 
 /// Текстура реголита/камня: базальт с прожилками, микрократерами, камешками.
 fn rock_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/rock.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/rock.bin"), 2048, 2048)
 }
 
 /// Текстура корпусного металла: панели со швами, клёпка, потёртости, грязь.
 fn hull_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/hull.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/hull.bin"), 2048, 2048)
 }
 
 /// Разметка посадочной площадки: кольца, перекрестие, копоть, следы колёс.
 fn pad_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/pad.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/pad.bin"), 2048, 2048)
 }
 
 /// Панели купола Колумб: радиальные швы, пояса, полоса остекления, потёки.
 fn dome_panels_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/dome_panels.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/dome_panels.bin"), 2048, 2048)
 }
 
 /// Карта шероховатости обшивки: швы матовые, клёпка блестит, панели 0.45.
 fn hull_rough_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/hull_rough.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/hull_rough.bin"), 2048, 2048)
 }
 
 /// Мятая термофольга (спутники, обмотка).
 fn foil_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/foil.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/foil.bin"), 2048, 2048)
 }
 
 /// Жёлто-чёрные шевроны (ограждения башни).
 fn warning_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/warning.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/warning.bin"), 2048, 2048)
 }
 
 /// Рваный тент кемпа.
 fn fabric_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/fabric.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/fabric.bin"), 2048, 2048)
 }
 
 /// Нормаль-карта купола из рельефа панелей.
 fn dome_n_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/dome_panels_n.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/dome_panels_n.bin"), 2048, 2048)
 }
 
 /// Эмиссивные жилы кремния.
 fn silicon_veins_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/silicon_veins.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/silicon_veins.bin"), 2048, 2048)
 }
 
 /// Осколок породы: вытянутая гранёная плита с сужением кверху.
@@ -293,24 +293,24 @@ fn rock_dome_mesh(seed: u64) -> Mesh {
 
 /// Нормал-карты моделей (панели/швы/клёпка, рельеф камня, ячейки панелей).
 fn metal_n() -> Image {
-    tex_nrm(include_bytes!("../../assets/textures/metal_n.bin"), 512, 512)
+    tex_nrm(include_bytes!("../../assets/textures/metal_n.bin"), 2048, 2048)
 }
 fn hull_n() -> Image {
-    tex_nrm(include_bytes!("../../assets/textures/hull_n.bin"), 512, 512)
+    tex_nrm(include_bytes!("../../assets/textures/hull_n.bin"), 2048, 2048)
 }
 fn rock_n() -> Image {
-    tex_nrm(include_bytes!("../../assets/textures/rock_n.bin"), 512, 512)
+    tex_nrm(include_bytes!("../../assets/textures/rock_n.bin"), 2048, 2048)
 }
 fn solar_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/solar.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/solar.bin"), 2048, 2048)
 }
 fn solar_n() -> Image {
-    tex_nrm(include_bytes!("../../assets/textures/solar_n.bin"), 512, 512)
+    tex_nrm(include_bytes!("../../assets/textures/solar_n.bin"), 2048, 2048)
 }
 
 /// Текстура ржавого металла: язвы коррозии, потёки, выцветшие пятна.
 fn rust_texture() -> Image {
-    tex_from_raw(include_bytes!("../../assets/textures/rust.bin"), 512, 512)
+    tex_from_raw(include_bytes!("../../assets/textures/rust.bin"), 2048, 2048)
 }
 
 /// Библиотека материалов.

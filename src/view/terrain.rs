@@ -14,7 +14,7 @@ use crate::game::gen::Terrain;
 use crate::game::rng::{smooth, vnoise};
 
 const HALF: f32 = 3200.0;
-const N: usize = 1024;
+const N: usize = 2048;
 
 /// Построить и заспавнить меш рельефа, вернуть сущность.
 pub fn build_terrain(
@@ -24,7 +24,12 @@ pub fn build_terrain(
     images: &mut ResMut<Assets<Image>>,
     t: &Terrain,
 ) -> Entity {
-    let n = N;
+    // Плотность сетки: 2048² по умолчанию (настоящие GPU); песочница
+    // с lavapipe может запросить меньше через KRATER_TERRAIN_N.
+    let n: usize = std::env::var("KRATER_TERRAIN_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(N);
     let step = 2.0 * HALF / (n - 1) as f32;
 
     // Проход 1: карта высот (один вызов t.height на вершину — дальше всё
@@ -225,13 +230,13 @@ pub fn build_terrain(
     // камешки и трещины получают объём вблизи (0.04 × 6 м ≈ 0.24 м хода).
     let ground = crate::view::props::tex_from_raw(
         include_bytes!("../../assets/textures/ground_detail.bin"),
-        512,
-        512,
+        2048,
+        2048,
     );
     let depth = crate::view::props::tex_from_raw(
         include_bytes!("../../assets/textures/ground_depth.bin"),
-        512,
-        512,
+        2048,
+        2048,
     );
     let mat = materials.add(StandardMaterial {
         base_color: Color::WHITE,
